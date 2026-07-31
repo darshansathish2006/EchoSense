@@ -1,17 +1,29 @@
 /**
- * Full clinical report, print-ready.
+ * The assessment report, in two layers.
  *
- * Also the home of the explainability panel. The Shapley waterfall is the reason
- * this page exists: a clinician asked to act on a "62% worsening risk" needs to
- * see which of *this* patient's values produced it, and to be able to disagree
- * with the reasoning. Global feature importance cannot support that conversation.
+ * **Layer one is a plain-language clinical summary** and it is what the page
+ * opens on. It answers the six questions a person actually arrives with — how is
+ * my hearing, how bad is the tinnitus, what did you find, what should I be aware
+ * of, what am I at risk of, and what happens next — in sentences, with a colour
+ * and a word for the verdict rather than a number to decode.
+ *
+ * **Layer two is the full clinical report**, unchanged and complete, behind one
+ * toggle. Audiogram, psychoacoustics, every instrument score, the Shapley
+ * attributions, the counterfactual, coding, the management plan.
+ *
+ * The split exists because the two audiences want opposite things from the same
+ * data and the previous single view served neither: a patient met a wall of
+ * dB SL and ROC-calibrated probabilities, while a clinician had to scroll past
+ * patient-facing framing to reach the attribution chart. Nothing was removed —
+ * the detail is one click away and it prints in full.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import {
+  Brand,
   Chip,
   Disclosure,
   EmptyState,
@@ -25,6 +37,18 @@ import {
   fmt,
   useAsync,
 } from "../components/ui";
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheck,
+  IconChevronRight,
+  IconEar,
+  IconFile,
+  IconInfo,
+  IconShield,
+  IconTarget,
+  IconWave,
+} from "../components/icons";
 import { Audiogram, Fingerprint, RadialGauge, RiCurve, ShapWaterfall, TrendChart } from "../components/charts";
 
 const TARGET_LABELS: Record<string, { label: string; asPercent: boolean; unit: string }> = {
@@ -61,6 +85,9 @@ export default function Results() {
   const [whatIf, setWhatIf] = useState<Record<string, number>>({});
   const [whatIfResult, setWhatIfResult] = useState<any>(null);
   const [whatIfBusy, setWhatIfBusy] = useState(false);
+  // Clinicians land on this page to read the detail, so it opens expanded for
+  // them; patients get the summary first.
+  const [showDetail, setShowDetail] = useState(isClinician);
 
   if (assessments.loading) return <Loading label="Loading your assessments" rows={4} />;
   if (assessments.error) return <ErrorState error={assessments.error} retry={assessments.reload} />;
@@ -99,6 +126,23 @@ export default function Results() {
       tri: a.derived?.tri?.score ?? null,
     }));
 
+  /**
+   * Print the whole report, not whatever happens to be expanded.
+   *
+   * The detail section is unmounted while collapsed rather than hidden, so it
+   * has to be mounted and laid out before the print dialog opens — a printed
+   * "full clinical report" that silently omits the audiogram because the reader
+   * had it collapsed would be a genuinely dangerous document.
+   */
+  function printReport() {
+    if (showDetail) {
+      window.print();
+      return;
+    }
+    setShowDetail(true);
+    window.setTimeout(() => window.print(), 150);
+  }
+
   async function runWhatIf() {
     if (!activeId || Object.keys(whatIf).length === 0) return;
     setWhatIfBusy(true);
@@ -136,10 +180,12 @@ export default function Results() {
               ))}
             </select>
           )}
-          <button type="button" className="btn btn--sm" onClick={() => setFhirOpen(true)}>
-            FHIR export
-          </button>
-          <button type="button" className="btn btn--sm btn--primary" onClick={() => window.print()}>
+          {isClinician && (
+            <button type="button" className="btn btn--sm" onClick={() => setFhirOpen(true)}>
+              FHIR export
+            </button>
+          )}
+          <button type="button" className="btn btn--sm btn--primary" onClick={printReport}>
             Print / PDF
           </button>
         </div>
@@ -151,8 +197,41 @@ export default function Results() {
         <ErrorState error={report.error} retry={report.reload} />
       ) : !data || !detail ? null : (
         <>
+          {/* ================================================== summary === */}
+          <ClinicalSummary report={data} detail={detail} />
+
+          {/* -- the gate to everything technical ------------------------- */}
+          <button
+            type="button"
+            className="reveal no-print"
+            aria-expanded={showDetail}
+            aria-controls="full-clinical-report"
+            onClick={() => setShowDetail((v) => !v)}
+          >
+            <IconChevronRight size={18} className="reveal__chev" />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: "block", fontSize: "var(--fs-body)" }}>
+                {showDetail ? "Hide full clinical report" : "View full clinical report"}
+              </strong>
+              <span className="meta">
+                Audiogram and calibration, every instrument score, psychoacoustic measurements, the model's
+                per-driver attributions, clinical reasoning and coding.
+              </span>
+            </span>
+            <IconFile size={18} style={{ flex: "none", color: "var(--ink-3)" }} />
+          </button>
+
+          {showDetail && (
+          <div id="full-clinical-report" className="stack stack-6 fade-in">
           {/* -- document header ------------------------------------------- */}
           <Panel bracketed>
+            {/* The mark heads the printed document. A report that leaves the app
+                as a PDF has to be identifiable as an EchoSense report. */}
+            <div className="row row--between" style={{ marginBottom: "var(--s4)" }}>
+              <Brand subtitle="Tinnitus assessment report" />
+              <span className="meta mono">{data.patient.mrn}</span>
+            </div>
+            <hr className="rule rule--tight" />
             <div className="row row--between row--top">
               <div className="stack stack-2">
                 <h2 className="serif" style={{ fontFamily: "var(--font-serif)" }}>
@@ -438,9 +517,25 @@ export default function Results() {
                   </div>
                 )}
 
+                {(data.stepped_screening?.administration?.deferred ?? []).length > 0 && (
+                  <Panel tone="warn" tight style={{ marginTop: "var(--s3)" }}>
+                    <span className="label" style={{ color: "var(--warn-ink)" }}>
+                      Indicated but not administered
+                    </span>
+                    <p className="meta" style={{ marginTop: "var(--s1)" }}>
+                      {data.stepped_screening.administration.deferred
+                        .map((key: string) => key.toUpperCase())
+                        .join(", ")}{" "}
+                      screened positive but the patient deferred the long form. Those scores are absent because
+                      the instrument was not administered, not because it was negative — an outstanding
+                      recommendation rather than a normal result.
+                    </p>
+                  </Panel>
+                )}
+
                 {(data.questionnaires.thi?.flags ?? []).length > 0 && (
                   <Panel tone="crit" tight style={{ marginTop: "var(--s3)" }}>
-                    <span className="label" style={{ color: "var(--crit)" }}>
+                    <span className="label" style={{ color: "var(--crit-ink)" }}>
                       Item-level flags
                     </span>
                     <p className="meta" style={{ marginTop: "var(--s1)" }}>
@@ -813,6 +908,8 @@ export default function Results() {
           <Panel tone="sunken">
             <p className="meta">{data.disclaimer}</p>
           </Panel>
+          </div>
+          )}
         </>
       )}
 
@@ -854,6 +951,387 @@ export default function Results() {
       </Modal>
 
       <FhirModal open={fhirOpen} onClose={() => setFhirOpen(false)} assessmentId={activeId} />
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* Clinical summary — the default view                                       */
+/* ========================================================================= */
+
+type Tone = "ok" | "warn" | "crit" | "data" | "signal";
+
+/** WHO 2021 better-ear grade → verdict word and how worried to look. */
+const HEARING_TONE: Record<string, Tone> = {
+  "no impairment": "ok",
+  mild: "warn",
+  moderate: "warn",
+  "moderately severe": "crit",
+  severe: "crit",
+  profound: "crit",
+  complete: "crit",
+};
+
+/** THI grade number → the sentence a patient should take away. */
+const THI_PLAIN: Record<number, { verdict: string; tone: Tone; body: string }> = {
+  1: {
+    verdict: "Slight",
+    tone: "ok",
+    body: "Your tinnitus is only noticeable in quiet surroundings and is easily covered by other sounds. It is not interfering with your sleep or your day.",
+  },
+  2: {
+    verdict: "Mild",
+    tone: "ok",
+    body: "Everyday sound covers your tinnitus and you forget about it while you are occupied. It may occasionally disturb your sleep.",
+  },
+  3: {
+    verdict: "Moderate",
+    tone: "warn",
+    body: "You notice your tinnitus even with background noise around you, though you can still get on with your day. This is the level at which sound therapy usually helps most.",
+  },
+  4: {
+    verdict: "Severe",
+    tone: "crit",
+    body: "You hear your tinnitus almost all the time, other sounds rarely cover it, and it is disturbing your sleep and interrupting your day.",
+  },
+  5: {
+    verdict: "Very severe",
+    tone: "crit",
+    body: "Your tinnitus is present constantly, your sleep is badly disrupted and most activities are difficult. This needs a combined audiology and psychological approach, not sound alone.",
+  },
+};
+
+/** Icons are foreground, so they take the accessible text variant of the tone. */
+function toneVar(tone: Tone): string {
+  return `var(--${tone}-ink)`;
+}
+
+/** A verdict card: icon, heading, one-word conclusion, one plain sentence. */
+function StatusCard({
+  icon: Icon,
+  label,
+  verdict,
+  tone,
+  children,
+  meter,
+}: {
+  icon: typeof IconEar;
+  label: string;
+  verdict: string;
+  tone: Tone;
+  children?: ReactNode;
+  meter?: { value: number; max: number; caption: string };
+}) {
+  return (
+    <div className={`statuscard statuscard--${tone}`}>
+      <div className="statuscard__head">
+        <span className="iconbadge iconbadge--sm" style={{ color: toneVar(tone) }}>
+          <Icon size={17} />
+        </span>
+        <span className="label">{label}</span>
+      </div>
+      <span className="statuscard__verdict">{verdict}</span>
+      {children && <p className="statuscard__body">{children}</p>}
+      {meter && (
+        <div className="stack stack-1">
+          <Meter
+            value={meter.value}
+            max={meter.max}
+            tone={tone === "signal" || tone === "data" ? "data" : tone}
+            label={meter.caption}
+          />
+          <span className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
+            {meter.caption}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A bullet that carries its own status icon. */
+function Finding({ tone, children }: { tone: "ok" | "warn" | "crit" | "info"; children: ReactNode }) {
+  const Icon = tone === "ok" ? IconCheck : tone === "info" ? IconInfo : IconAlert;
+  return (
+    <li className={`finding finding--${tone}`}>
+      <Icon size={15} className="finding__icon" />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
+  const audiometry = report.audiometry ?? {};
+  const psycho = report.psychoacoustics ?? {};
+  const thi = report.questionnaires?.thi;
+  const safety = report.safety ?? {};
+  const outputs = detail.prediction?.outputs ?? {};
+  const plan = report.management_plan;
+
+  /* -- overall hearing --------------------------------------------------- */
+  const grade: string | null = audiometry.who_grade ?? null;
+  const hearingTone: Tone = grade ? (HEARING_TONE[grade.toLowerCase()] ?? "warn") : "data";
+  const betterPta = [audiometry.pta_right, audiometry.pta_left]
+    .filter((v): v is number => typeof v === "number")
+    .sort((a, b) => a - b)[0];
+
+  /* -- tinnitus severity -------------------------------------------------- */
+  const gradeNumber: number | null = thi?.subscales?.grade_number ?? null;
+  const severity = gradeNumber ? THI_PLAIN[gradeNumber] : null;
+
+  /* -- important observations -------------------------------------------- */
+  const observations: { tone: "ok" | "warn" | "crit" | "info"; text: string }[] = [];
+  if (psycho.pitch_match_hz) {
+    observations.push({
+      tone: "info",
+      text: `Your tinnitus was matched to a tone at about ${fmt.hzFull(psycho.pitch_match_hz)} — ${
+        psycho.pitch_match_hz >= 4000 ? "a high pitch" : psycho.pitch_match_hz >= 1000 ? "a mid pitch" : "a low pitch"
+      }. Your sound therapy removes a band of sound at exactly that frequency, which is why it has a deliberate gap in it.`,
+    });
+  }
+  if (typeof psycho.loudness_match_db_sl === "number") {
+    observations.push({
+      tone: "info",
+      text: `Measured against your own hearing threshold, your tinnitus is only ${fmt.db(psycho.loudness_match_db_sl, 0)} dB loud. Most people are surprised by how small that number is — how much it intrudes depends far more on attention and stress than on volume, which is why treatment targets distress rather than loudness.`,
+    });
+  }
+  const ri = psycho.residual_inhibition?.category;
+  if (ri === "Rebound") {
+    observations.push({
+      tone: "crit",
+      text: "Your tinnitus was louder after a masking sound rather than quieter. This matters: masking would make you worse, so your programme deliberately uses quiet sound below your tinnitus instead of covering it.",
+    });
+  } else if (ri === "Complete" || ri === "Partial") {
+    observations.push({
+      tone: "ok",
+      text: `Your tinnitus went quiet for a while after a masking sound (${ri.toLowerCase()} response). That is a good sign — it predicts you are likely to get relief from sound-based treatment.`,
+    });
+  }
+  if (audiometry.notch) {
+    observations.push({
+      tone: "warn",
+      text: `Your hearing has a dip at ${fmt.hzFull(audiometry.notch.centre_hz)} in the pattern typically caused by noise exposure. Protecting your hearing from loud sound from now on is the single most useful thing you can do.`,
+    });
+  }
+  if ((audiometry.asymmetry_db ?? 0) >= 15) {
+    observations.push({
+      tone: "warn",
+      text: `Your two ears differ by ${fmt.db(audiometry.asymmetry_db, 0)} dB. A difference this size is always checked further, and your clinician will have seen it flagged.`,
+    });
+  }
+  if (psycho.maskability?.category) {
+    observations.push({
+      tone: "info",
+      text: `How easily sound covers your tinnitus: ${String(psycho.maskability.category).toLowerCase()}. This is what decides how loud your therapy needs to be.`,
+    });
+  }
+
+  /* -- risk indicators ---------------------------------------------------- */
+  const risks: { tone: "ok" | "warn" | "crit" | "info"; text: string }[] = [];
+  for (const flag of safety.flags ?? []) {
+    risks.push({
+      tone: flag.urgency === "routine" ? "info" : flag.urgency === "soon" ? "warn" : "crit",
+      text: `${flag.title} — ${flag.action}`,
+    });
+  }
+  if (typeof outputs.worsening_risk === "number") {
+    const high = outputs.worsening_risk >= 0.5;
+    risks.push({
+      tone: high ? "crit" : outputs.worsening_risk >= 0.25 ? "warn" : "ok",
+      text: `Chance of your tinnitus getting worse over the next six months: ${fmt.pct(outputs.worsening_risk, 0)}${
+        high ? " — high enough that your clinician will want to review you sooner." : "."
+      } This is an estimate from a model, not a prediction about you personally.`,
+    });
+  }
+  if (typeof outputs.therapy_response === "number") {
+    risks.push({
+      tone: outputs.therapy_response >= 0.5 ? "ok" : "warn",
+      text: `Estimated likelihood that sound therapy helps you: ${fmt.pct(outputs.therapy_response, 0)}.`,
+    });
+  }
+  if ((thi?.flags ?? []).includes("catastrophic_ideation_item")) {
+    risks.push({
+      tone: "crit",
+      text: "You answered 'yes' to feeling unable to escape or cope with your tinnitus. That answer is taken seriously on its own, regardless of your total score, and psychological support is part of your plan.",
+    });
+  }
+  if (safety.count === 0 && risks.length === 0) {
+    risks.push({ tone: "ok", text: "Nothing on your assessment needs urgent medical attention." });
+  }
+
+  /* -- next steps --------------------------------------------------------- */
+  const steps: ReactNode[] = [];
+  for (const flag of (safety.flags ?? []).filter((f: any) => f.urgency !== "routine").slice(0, 2)) {
+    steps.push(
+      <>
+        <strong>{flag.title}.</strong> {flag.action}
+      </>
+    );
+  }
+  if (plan?.program) {
+    steps.push(
+      <>
+        <strong>Start your sound programme</strong> — {plan.daily_minutes_target} minutes a day, made from these
+        measurements. <Link to="/therapy">Open your programme</Link>.
+      </>
+    );
+  }
+  steps.push(
+    <>
+      <strong>Log a line in your diary each day.</strong> Thirty seconds. It is the only thing that shows whether
+      treatment is working. <Link to="/diary">Open your diary</Link>.
+    </>
+  );
+  if (plan?.review_after_days) {
+    steps.push(
+      <>
+        <strong>Review in {plan.review_after_days} days.</strong> Your clinician will look at your diary and
+        adherence, and the programme is adjusted from what actually helped you.
+      </>
+    );
+  }
+
+  return (
+    <div className="stack stack-5">
+      <div className="row row--between row--baseline">
+        <span className="label label--signal">Your results in plain language</span>
+        <span className="meta">Assessed {fmt.date(report.meta?.assessment_date)}</span>
+      </div>
+
+      {/* -- the two headline verdicts ------------------------------------ */}
+      <div className="grid grid-2">
+        <StatusCard
+          icon={IconEar}
+          label="Overall hearing"
+          verdict={grade ?? "Not measured"}
+          tone={hearingTone}
+          meter={
+            typeof betterPta === "number"
+              ? { value: Math.max(0, betterPta), max: 90, caption: `Better ear averages ${fmt.db(betterPta, 0)} dB HL` }
+              : undefined
+          }
+        >
+          {grade
+            ? audiometry.who_grade_detail ??
+              "Graded on the average of your better ear against the WHO 2021 scale."
+            : "No hearing thresholds were recorded for this assessment."}
+        </StatusCard>
+
+        <StatusCard
+          icon={IconWave}
+          label="Tinnitus severity"
+          verdict={severity?.verdict ?? "Not scored"}
+          tone={severity?.tone ?? "data"}
+          meter={
+            typeof thi?.score === "number"
+              ? { value: thi.score, max: 100, caption: `Handicap score ${thi.score} out of 100` }
+              : undefined
+          }
+        >
+          {severity?.body ??
+            "The tinnitus handicap questionnaire was not completed, so severity could not be graded."}
+        </StatusCard>
+      </div>
+
+      {/* -- key findings -------------------------------------------------- */}
+      <Panel title="Key findings" bracketed>
+        <ul className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
+          {severity && (
+            <Finding tone={severity.tone === "ok" ? "ok" : severity.tone === "warn" ? "warn" : "crit"}>
+              Your tinnitus is causing <strong>{severity.verdict.toLowerCase()}</strong> interference with daily
+              life{typeof thi?.score === "number" ? ` (${thi.score}/100)` : ""}. A fall of 7 points or more at
+              your next assessment is a real improvement rather than measurement noise.
+            </Finding>
+          )}
+          {grade && (
+            <Finding tone={hearingTone === "ok" ? "ok" : hearingTone === "warn" ? "warn" : "crit"}>
+              Your hearing is graded <strong>{grade.toLowerCase()}</strong>
+              {typeof betterPta === "number" ? `, averaging ${fmt.db(betterPta, 0)} dB HL in your better ear` : ""}.
+              {hearingTone !== "ok" ? " Hearing loss and tinnitus travel together — treating the loss usually helps the tinnitus." : ""}
+            </Finding>
+          )}
+          {psycho.pitch_match_hz && (
+            <Finding tone="info">
+              Your tinnitus was matched at <strong>{fmt.hzFull(psycho.pitch_match_hz)}</strong>, which is inside
+              the region where your hearing is weakest. That correspondence is the mechanism, measured on your own
+              data.
+            </Finding>
+          )}
+          {plan?.strategy && (
+            <Finding tone="ok">
+              A <strong>{fmt.titleCase(plan.strategy).toLowerCase()}</strong> sound programme was generated from
+              these measurements, {plan.daily_minutes_target} minutes a day.
+            </Finding>
+          )}
+          {safety.count === 0 && (
+            <Finding tone="ok">
+              None of the nine safety checks were triggered — nothing here suggests a cause that needs urgent
+              medical investigation.
+            </Finding>
+          )}
+        </ul>
+      </Panel>
+
+      {/* -- observations + risks ------------------------------------------ */}
+      <div className="grid grid-2">
+        <Panel title="Important observations" bracketed>
+          {observations.length === 0 ? (
+            <p className="meta">
+              The optional tinnitus matching step was not completed, so there is nothing to report here yet.
+            </p>
+          ) : (
+            <ul className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
+              {observations.map((item, i) => (
+                <Finding key={i} tone={item.tone}>
+                  {item.text}
+                </Finding>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel
+          title="Risk indicators"
+          tone={safety.count > 0 && safety.highest_urgency !== "routine" ? "crit" : "default"}
+          aside={safety.count > 0 ? <UrgencyChip urgency={safety.highest_urgency} /> : undefined}
+          bracketed
+        >
+          <ul className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
+            {risks.map((item, i) => (
+              <Finding key={i} tone={item.tone}>
+                {item.text}
+              </Finding>
+            ))}
+          </ul>
+        </Panel>
+      </div>
+
+      {/* -- next steps ----------------------------------------------------- */}
+      <Panel title="What happens next" bracketed>
+        <ol className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
+          {steps.map((step, i) => (
+            <li key={i} className="row row--tight row--top row--nowrap">
+              <span className="step-n">{i + 1}</span>
+              <span style={{ fontSize: "var(--fs-small)", lineHeight: 1.6 }}>{step}</span>
+            </li>
+          ))}
+        </ol>
+        <hr className="rule rule--tight" />
+        <div className="row row--tight no-print">
+          <Link className="btn btn--sm btn--primary" to="/therapy">
+            <IconTarget size={14} />
+            My programme
+          </Link>
+          <Link className="btn btn--sm" to="/support">
+            Ask about these results
+            <IconArrowRight size={14} />
+          </Link>
+          <Link className="btn btn--sm btn--ghost" to="/guide#numbers">
+            <IconShield size={14} />
+            What do these numbers mean?
+          </Link>
+        </div>
+      </Panel>
     </div>
   );
 }

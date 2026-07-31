@@ -171,7 +171,7 @@ export function Audiogram({
               x={x(pitchHz)}
               y={pad.top - 9}
               textAnchor="middle"
-              fill="#fff"
+              fill="var(--on-signal)"
               fontSize="9"
               fontWeight="700"
               fontFamily="var(--font-mono)"
@@ -605,7 +605,7 @@ export function ShapWaterfall({
         </span>
         <span className="dim">
           This patient{" "}
-          <span className="mono" style={{ color: "var(--signal)", fontWeight: 700 }}>
+          <span className="mono" style={{ color: "var(--signal-ink)", fontWeight: 700 }}>
             {asPercent ? `${(prediction * 100).toFixed(1)}%` : `${prediction.toFixed(2)}${unit}`}
           </span>
         </span>

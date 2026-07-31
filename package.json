@@ -11,6 +11,8 @@
     "train": "node scripts/run.mjs train",
     "seed": "node scripts/run.mjs seed",
     "verify": "node scripts/run.mjs verify",
+    "verify:all": "node scripts/run.mjs verify:all",
+    "smoke": "node scripts/run.mjs smoke",
     "build": "npm --prefix frontend run build",
     "typecheck": "npm --prefix frontend run typecheck",
     "migrate": "node scripts/run.mjs migrate",

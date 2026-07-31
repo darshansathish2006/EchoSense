@@ -126,6 +126,35 @@ export const IconDownload = (p: IconProps) => (
 export const IconHelp = (p: IconProps) => (
   <Base {...p}><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.6 2.6 0 1 1 3.4 2.5c-.6.2-.9.8-.9 1.5M12 16.5v.01" /></Base>
 );
+export const IconChevronRight = (p: IconProps) => (
+  <Base {...p}><path d="M9 5l7 7-7 7" /></Base>
+);
+export const IconPhone = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M6.5 3.5h3l1.5 4-2 1.4a12 12 0 0 0 6.1 6.1l1.4-2 4 1.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2Z" />
+  </Base>
+);
+export const IconGlobe = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="12" cy="12" r="9" /><path d="M3 12h18" />
+    <path d="M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z" />
+  </Base>
+);
+export const IconFile = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-6-6Z" />
+    <path d="M13 3v6h6M9 13h6M9 17h4" />
+  </Base>
+);
+export const IconTarget = (p: IconProps) => (
+  <Base {...p}><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /></Base>
+);
+export const IconBed = (p: IconProps) => (
+  <Base {...p}><path d="M3 18V7M3 12h18v6M3 18h18" /><circle cx="7.5" cy="9.5" r="2" /><path d="M11 12V9.5h6.5A3.5 3.5 0 0 1 21 13" /></Base>
+);
+export const IconVolume = (p: IconProps) => (
+  <Base {...p}><path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4v-5Z" /><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></Base>
+);
 
 /** Map used by the nav so route icons stay in one place. */
 export const NAV_ICONS: Record<string, (p: IconProps) => ReactElement> = {

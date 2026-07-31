@@ -3,13 +3,20 @@
  *
  * Everyone completes a **core battery of 38 items**: THI-25, four VAS scales,
  * GAD-2, PHQ-2, PSS-4 and one sleep-interference item. The long forms (GAD-7,
- * PSS-10, PSQI) are administered *only* when their screener is positive.
+ * PSS-10, PSQI) are *offered* when their screener is positive.
  *
- * This is how these instruments are designed to be used — GAD-2 and PHQ-2 are
- * validated screeners whose whole purpose is to gate the longer version — so the
- * shorter path is the more guideline-compliant one, not a shortcut. It also takes
- * the battery from ~65 items to 38 for most patients, and a battery people
- * actually finish is worth more than a longer one they abandon.
+ * Two things about the long forms are deliberate:
+ *
+ *  - **They only ask what the screener has not.** The GAD-2 is literally the
+ *    first two GAD-7 items and the PSS-4 is four of the PSS-10 items, so the
+ *    escalations add 5 and 6 questions rather than re-asking 7 and 10. Putting
+ *    the identical question to a patient twice in one sitting is the fastest way
+ *    to teach them the instrument is not being read.
+ *  - **They can be deferred.** A recommended long form the patient declines is
+ *    recorded on the assessment as recommended-and-deferred, so the clinician
+ *    sees an outstanding recommendation rather than a silent absence. Nothing is
+ *    extrapolated to fill the gap: the long-form score simply stays null and the
+ *    models handle that natively.
  *
  * Item banks and cut-points come from `/api/assessments/instruments`, so the
  * questionnaire shown and the algorithm that scores it can never drift apart.
@@ -17,6 +24,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Chip, Kbd, Loading, Meter, Panel, Readout, useHotkey } from "../../components/ui";
+import { IconCheck, IconInfo } from "../../components/icons";
 
 interface Option {
   label: string;
@@ -44,6 +52,8 @@ interface InstrumentSpec {
   max_score: number;
   cutoff?: number;
   escalates_to?: string;
+  /** Set on a long form whose screener already asked some of its items. */
+  screener_key?: string;
 }
 
 export interface QuestionnaireResult {
@@ -56,17 +66,32 @@ export interface QuestionnaireResult {
   gad7_items: Record<string, number>;
   pss10_items: Record<string, number | string>;
   psqi_items: Record<string, number | string>;
+  /** Long forms the patient chose to complete. */
   escalated: string[];
+  /** Long forms indicated by a positive screen but deferred by the patient. */
+  deferred: string[];
 }
 
 /** The battery every patient completes. */
 const CORE: string[] = ["vas", "thi", "sleep_screen", "gad2", "phq2", "pss4"];
 
-/** screener -> the long form it unlocks. */
-const ESCALATION: Record<string, { to: string; label: string }> = {
-  gad2: { to: "gad7", label: "anxiety" },
-  pss4: { to: "pss10", label: "stress" },
-  sleep_screen: { to: "psqi", label: "sleep" },
+/** screener -> the long form it unlocks, and why it is worth the extra minutes. */
+const ESCALATION: Record<string, { to: string; label: string; why: string }> = {
+  gad2: {
+    to: "gad7",
+    label: "anxiety",
+    why: "Your two anxiety answers were above the level where the full questionnaire is recommended. It grades how severe this is, which decides whether psychological support is offered alongside sound therapy.",
+  },
+  pss4: {
+    to: "pss10",
+    label: "stress",
+    why: "Your stress answers were above the recommended threshold. Stress is one of the strongest amplifiers of tinnitus annoyance, and grading it properly changes how much of your programme is relaxation work.",
+  },
+  sleep_screen: {
+    to: "psqi",
+    label: "sleep",
+    why: "Tinnitus is disrupting your sleep at least once or twice a week. Sleep is usually the highest-yield thing to fix in tinnitus care, and this is the questionnaire that identifies which part of it to target.",
+  },
 };
 
 const INTRO: Record<string, string> = {
@@ -76,14 +101,26 @@ const INTRO: Record<string, string> = {
   gad2: "Two questions about how you have felt over the last two weeks.",
   phq2: "Two more, over the same two weeks.",
   pss4: "Four questions about the last month.",
-  gad7: "Because of your answer above, five more questions to grade this properly.",
-  pss10: "Because of your answer above, six more questions to grade this properly.",
-  psqi: "Because tinnitus is affecting your sleep, a fuller look at the last month. This is the highest-value thing we can fix.",
+  gad7: "Five more questions to grade this properly. Your first two answers already count towards the score.",
+  pss10: "Six more questions to grade this properly. Your earlier four answers already count towards the score.",
+  psqi: "A fuller look at your sleep over the last month.",
 };
 
 const PSQI_FREE_FIELDS = new Set([
-  "psqi_bedtime", "psqi_waketime", "psqi_latency_min", "psqi_sleep_hours", "psqi_hours_in_bed",
+  "psqi_bedtime", "psqi_waketime", "psqi_latency_min", "psqi_sleep_hours",
 ]);
+
+/**
+ * Reverse-scored items per instrument.
+ *
+ * The PSS is scored with four items inverted, so a raw sum is not the score.
+ * The running-score readout has to apply them or it shows the patient a number
+ * that disagrees with the one on their report.
+ */
+const PSS_REVERSE: Record<string, Set<string>> = {
+  pss4: new Set(["pss4", "pss5"]),
+  pss10: new Set(["pss4", "pss5", "pss7", "pss8"]),
+};
 
 export default function Questionnaires({
   instruments,
@@ -107,49 +144,98 @@ export default function Questionnaires({
   }));
   const [current, setCurrent] = useState<string>(CORE[0]);
   const [index, setIndex] = useState(0);
+  /** Long forms the patient has opted into, and ones they have waved off. */
+  const [accepted, setAccepted] = useState<Set<string>>(new Set(initial?.escalated ?? []));
+  const [declined, setDeclined] = useState<Set<string>>(new Set(initial?.deferred ?? []));
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  /* -- which instruments this patient actually has to complete ------------- */
-  const screenerScore = (key: string): number =>
-    Object.values(answers[key] ?? {}).reduce<number>(
-      (sum, v) => sum + (typeof v === "number" ? v : 0),
+  /* -- which items each instrument actually administers --------------------- */
+  /**
+   * A long form drops the items its screener already covered. This is the whole
+   * reason the battery's worst case fell from 73 questions to 66 without losing
+   * a single scored response — the screener answers merge into the same item
+   * bank server-side, so the full-length score is still computed.
+   */
+  const itemsFor = useMemo(() => {
+    const cache = new Map<string, Item[]>();
+    return (key: string): Item[] => {
+      if (cache.has(key)) return cache.get(key)!;
+      const spec = instruments?.[key];
+      let items = spec?.items ?? [];
+      const screener = spec?.screener_key ? instruments?.[spec.screener_key] : null;
+      if (screener) {
+        const covered = new Set(screener.items.map((i) => i.id));
+        items = items.filter((i) => !covered.has(i.id));
+      }
+      cache.set(key, items);
+      return items;
+    };
+  }, [instruments]);
+
+  /* -- scoring -------------------------------------------------------------- */
+  const rawSum = (key: string): number =>
+    Object.entries(answers[key] ?? {}).reduce<number>((sum, [id, v]) => {
+      if (typeof v !== "number") return sum;
+      return sum + (PSS_REVERSE[key]?.has(id) ? 4 - v : v);
+    }, 0);
+
+  /**
+   * What a long form currently scores, including the screener items the patient
+   * answered earlier — otherwise the readout would show 6/21 on a completed
+   * GAD-7 because only the five incremental items live in its own bucket.
+   */
+  const runningScore = (key: string): number => {
+    const spec = instruments?.[key];
+    if (!spec?.screener_key) return rawSum(key);
+    const reverse = PSS_REVERSE[key];
+    const screenerContribution = Object.entries(answers[spec.screener_key] ?? {}).reduce<number>(
+      (sum, [id, v]) => (typeof v === "number" ? sum + (reverse?.has(id) ? 4 - v : v) : sum),
       0
     );
+    return rawSum(key) + screenerContribution;
+  };
 
-  const unlocked = useMemo(() => {
-    const list: string[] = [];
+  /* -- which long forms this patient's screeners indicate ------------------- */
+  const offers = useMemo(() => {
+    const list: { screener: string; to: string; label: string; why: string; score: number; cutoff: number }[] = [];
     for (const [screener, rule] of Object.entries(ESCALATION)) {
       const spec = instruments?.[screener];
+      if (!spec) continue;
       const answered = Object.keys(answers[screener] ?? {}).length;
-      const expected = spec?.items.length ?? 0;
-      if (!spec || answered < expected) continue;
-      // PSS-4 has two reverse-scored items, so the raw sum is not the score. Ask
-      // the backend cut-point against the value it will actually compute by using
-      // the same reverse set the registry declares.
-      const score =
-        screener === "pss4"
-          ? Object.entries(answers.pss4 ?? {}).reduce<number>(
-              (sum, [id, v]) =>
-                sum + (id === "pss4" || id === "pss5" ? 4 - Number(v) : Number(v)),
-              0
-            )
-          : screenerScore(screener);
-      if (score >= (spec.cutoff ?? 3)) list.push(rule.to);
+      if (answered < spec.items.length) continue;
+      const score = rawSum(screener);
+      const cutoff = spec.cutoff ?? 3;
+      if (score >= cutoff) list.push({ screener, ...rule, score, cutoff });
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answers, instruments]);
 
+  const unlocked = useMemo(
+    () => offers.filter((o) => accepted.has(o.to)).map((o) => o.to),
+    [offers, accepted]
+  );
+  const pendingOffers = useMemo(
+    () => offers.filter((o) => !accepted.has(o.to) && !declined.has(o.to)),
+    [offers, accepted, declined]
+  );
   const sequence = useMemo(() => [...CORE, ...unlocked], [unlocked]);
 
   const spec = instruments?.[current];
-  const items = useMemo(() => spec?.items ?? [], [spec]);
+  const items = useMemo(() => itemsFor(current), [itemsFor, current]);
   const item = items[index];
 
   useEffect(() => {
     setIndex(0);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [current]);
+
+  // A long form the patient is answering can stop being indicated if they go
+  // back and change the screener answer. Leaving them stranded on a step that no
+  // longer exists in the sequence would be a dead end.
+  useEffect(() => {
+    if (!sequence.includes(current)) setCurrent(CORE[0]);
+  }, [sequence, current]);
 
   function optionsFor(instrumentKey: string, currentItem: Item): Option[] {
     const instrument = instruments?.[instrumentKey];
@@ -162,6 +248,25 @@ export default function Questionnaires({
     if (!item) return;
     setAnswers((prev) => ({ ...prev, [current]: { ...prev[current], [item.id]: value } }));
     if (index < items.length - 1) window.setTimeout(() => setIndex((i) => i + 1), 130);
+  }
+
+  function acceptOffer(to: string) {
+    setAccepted((prev) => new Set(prev).add(to));
+    setDeclined((prev) => {
+      const next = new Set(prev);
+      next.delete(to);
+      return next;
+    });
+    setCurrent(to);
+  }
+
+  function declineOffer(to: string) {
+    setDeclined((prev) => new Set(prev).add(to));
+    setAccepted((prev) => {
+      const next = new Set(prev);
+      next.delete(to);
+      return next;
+    });
   }
 
   const options = item ? optionsFor(current, item) : [];
@@ -179,16 +284,18 @@ export default function Questionnaires({
   if (!instruments) return <Loading label="Loading questionnaires" />;
 
   const progress = sequence.map((key) => {
-    const instrument = instruments[key];
-    const total = instrument?.items.length ?? 0;
+    const total = itemsFor(key).length;
     const answered = Object.keys(answers[key] ?? {}).length;
     return { key, answered, total, complete: total > 0 && answered >= total, escalated: !CORE.includes(key) };
   });
 
+  const coreProgress = progress.filter((p) => !p.escalated);
+  const coreDone = coreProgress.every((p) => p.complete);
   const allDone = progress.every((p) => p.complete);
   const totalItems = progress.reduce((sum, p) => sum + p.total, 0);
   const totalAnswered = progress.reduce((sum, p) => sum + Math.min(p.answered, p.total), 0);
   const answeredHere = Object.keys(answers[current] ?? {}).length;
+  const optionalRemaining = pendingOffers.reduce((sum, o) => sum + itemsFor(o.to).length, 0);
 
   function goNext() {
     const position = sequence.indexOf(current);
@@ -208,10 +315,14 @@ export default function Questionnaires({
       phq2_items: numeric(answers.phq2),
       pss4_items: numeric(answers.pss4),
       sleep_screen_items: numeric(answers.sleep_screen),
+      // Only the incremental items. The server merges these onto the screener
+      // answers already stored in the same item bank, so the long form is scored
+      // over its full published item set.
       gad7_items: numeric(answers.gad7),
       pss10_items: numeric(answers.pss10),
       psqi_items: answers.psqi,
       escalated: unlocked,
+      deferred: offers.filter((o) => declined.has(o.to)).map((o) => o.to),
     });
   }
 
@@ -227,10 +338,94 @@ export default function Questionnaires({
           </span>
           <span className="meta">
             about {Math.max(1, Math.ceil((totalItems - totalAnswered) / 22))} min left
+            {optionalRemaining > 0 ? ` · ${optionalRemaining} optional` : ""}
           </span>
         </div>
         <Meter value={totalAnswered} max={totalItems || 1} tone="data" tall />
       </Panel>
+
+      {/* -- optional long forms, offered rather than imposed ----------------- */}
+      {coreDone && pendingOffers.length > 0 && (
+        <Panel tone="info" title="Recommended for you, but your choice" bracketed>
+          <div className="stack stack-4">
+            <p style={{ fontSize: "var(--fs-small)", maxWidth: "68ch" }}>
+              You have finished everything that is required. Based on your answers, {pendingOffers.length}{" "}
+              {pendingOffers.length === 1 ? "further questionnaire is" : "further questionnaires are"} indicated.
+              You can answer {pendingOffers.length === 1 ? "it" : "them"} now, or skip and your clinician will see
+              {pendingOffers.length === 1 ? " it" : " them"} flagged as outstanding.
+            </p>
+
+            <div className="grid grid-auto" style={{ ["--min" as string]: "290px" }}>
+              {pendingOffers.map((offer) => {
+                const count = itemsFor(offer.to).length;
+                return (
+                  <Panel key={offer.to} tone="sunken" tight>
+                    <div className="stack stack-3">
+                      <div className="row row--between row--top">
+                        <div className="stack stack-1" style={{ minWidth: 0 }}>
+                          <span className="label label--signal">{offer.label}</span>
+                          <strong style={{ fontSize: "var(--fs-small)" }}>
+                            {instruments[offer.to]?.name ?? offer.to}
+                          </strong>
+                        </div>
+                        <Chip tone="ghost">
+                          {count} {count === 1 ? "question" : "questions"}
+                        </Chip>
+                      </div>
+                      <p className="meta">{offer.why}</p>
+                      <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
+                        Your {instruments[offer.screener]?.abbrev ?? offer.screener} score was {offer.score},
+                        and the threshold for this is {offer.cutoff}.
+                      </p>
+                      <div className="row row--tight">
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--primary"
+                          onClick={() => acceptOffer(offer.to)}
+                        >
+                          Answer these
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--ghost"
+                          onClick={() => declineOffer(offer.to)}
+                        >
+                          Not now
+                        </button>
+                      </div>
+                    </div>
+                  </Panel>
+                );
+              })}
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      {declined.size > 0 && (
+        <Panel tone="warn" tight>
+          <div className="row row--tight row--top row--nowrap">
+            <IconInfo size={16} style={{ color: "var(--warn-ink)", flex: "none", marginTop: 2 }} />
+            <div style={{ minWidth: 0 }}>
+              <p className="meta">
+                Skipped for now:{" "}
+                <strong>
+                  {[...declined].map((key) => instruments[key]?.abbrev ?? key).join(", ")}
+                </strong>
+                . These stay on your record as recommended, and you can add them at any time.
+              </p>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                style={{ marginTop: "var(--s2)" }}
+                onClick={() => setDeclined(new Set())}
+              >
+                Change my mind
+              </button>
+            </div>
+          </div>
+        </Panel>
+      )}
 
       <div className="steprail">
         {progress.map((p) => {
@@ -264,7 +459,7 @@ export default function Questionnaires({
               <span className="meta">{INTRO[current]}</span>
             </div>
             <Chip tone="ghost">
-              {index + 1} / {items.length}
+              {Math.min(index + 1, items.length)} / {items.length}
             </Chip>
           </div>
 
@@ -349,7 +544,7 @@ export default function Questionnaires({
               {current !== "vas" && current !== "psqi" ? (
                 <Readout
                   label={`${spec?.abbrev} so far`}
-                  value={screenerScore(current)}
+                  value={runningScore(current)}
                   unit={`/ ${spec?.max_score}`}
                   size="md"
                   tone="data"
@@ -357,9 +552,11 @@ export default function Questionnaires({
                     answeredHere < items.length
                       ? `${items.length - answeredHere} left`
                       : spec?.escalates_to
-                        ? unlocked.includes(spec.escalates_to)
+                        ? accepted.has(spec.escalates_to)
                           ? `Above the cut-point — ${spec.escalates_to.toUpperCase()} added`
-                          : "Below the cut-point — no further questions needed"
+                          : declined.has(spec.escalates_to)
+                            ? `Above the cut-point — ${spec.escalates_to.toUpperCase()} deferred`
+                            : "Below the cut-point — no further questions needed"
                         : "complete"
                   }
                 />
@@ -381,14 +578,15 @@ export default function Questionnaires({
           <Panel tone="sunken" tight>
             <span className="label">Why so few questions?</span>
             <p className="meta" style={{ marginTop: "var(--s1)" }}>
-              Everyone answers a 38-item core. The longer anxiety, stress and sleep questionnaires are
-              only added if your short answers indicate them — which is exactly how these instruments
-              are designed to be used. You are not getting a lighter assessment; you are getting the
-              right one.
+              Everyone answers a 38-item core. Longer anxiety, stress and sleep questionnaires are only
+              offered if your short answers indicate them — which is exactly how these instruments are
+              designed to be used — and when they are, they only ask what has not already been asked.
+              You are not getting a lighter assessment; you are getting the right one.
             </p>
             {unlocked.length > 0 && (
-              <p className="meta" style={{ marginTop: "var(--s2)", color: "var(--signal)" }}>
-                Added for you: {unlocked.map((u) => instruments[u]?.abbrev ?? u).join(", ")}.
+              <p className="row row--tight meta" style={{ marginTop: "var(--s2)", color: "var(--ok-ink)" }}>
+                <IconCheck size={13} />
+                Added: {unlocked.map((u) => instruments[u]?.abbrev ?? u).join(", ")}.
               </p>
             )}
           </Panel>
@@ -399,7 +597,7 @@ export default function Questionnaires({
               <p className="meta" style={{ marginTop: "var(--s1)" }}>
                 It measures <em>handicap</em> — how much tinnitus interferes with your life — not loudness.
                 A drop of 7 points is a real clinical improvement, and it is the number your treatment is
-                judged against.
+                judged against. It is the one questionnaire here that is never shortened.
               </p>
             </Panel>
           )}

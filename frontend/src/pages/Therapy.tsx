@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, type Assessment } from "../api/client";
 import { useSession } from "../state/session";
 import { engine } from "../audio/engine";
 import { startTherapy, type TherapyBlock, type TherapyHandle } from "../audio/therapy";
@@ -30,6 +30,7 @@ import {
   fmt,
   useAsync,
 } from "../components/ui";
+import { IconPlay, IconStop, IconVolume } from "../components/icons";
 import { ChartLegend, SpectrumBars, SpectrumChart } from "../components/charts";
 
 const SCHEDULE_LABEL: Record<string, string> = {
@@ -64,7 +65,7 @@ export default function Therapy() {
     }
   }, []);
   const adherence = useAsync(() => api.therapy.adherence(28), []);
-  const latest = useAsync(async () => {
+  const latest = useAsync<Assessment | null>(async () => {
     try {
       return await api.assessments.latest();
     } catch (error) {
@@ -72,6 +73,7 @@ export default function Therapy() {
       throw error;
     }
   }, []);
+  const [generating, setGenerating] = useState(false);
 
   const [block, setBlock] = useState<TherapyBlock | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -123,6 +125,8 @@ export default function Therapy() {
   }, [phase]);
 
   /* -- level: derived from the prescription, not guessed ------------------- */
+  const [levelSource, setLevelSource] = useState<"calibrated" | "conservative">("conservative");
+
   useEffect(() => {
     if (!block) return;
     const target = Number(block.params.targetSensationLevelDb);
@@ -130,8 +134,11 @@ export default function Therapy() {
     const sl = Number.isFinite(target) ? target : Number.isFinite(guardrail) ? guardrail : 8;
 
     // Sensation level is relative to this patient's threshold at their tinnitus
-    // frequency, so it needs the audiogram. Without calibration, fall back to a
-    // conservative fixed level rather than a loud guess.
+    // frequency, so it needs the audiogram *and* a levelled headphone reference.
+    // The engine's calibration is restored from the patient profile at session
+    // hydrate; before that was added it was always empty here and every block
+    // silently played at the conservative fallback instead of the prescribed
+    // dose. Which branch ran is now surfaced in the UI rather than hidden.
     if (pitchHz && engine.calibration.calibratedAt) {
       const side = assessment?.audiogram?.right ?? assessment?.audiogram?.left ?? {};
       const entries = Object.entries(side)
@@ -139,8 +146,10 @@ export default function Therapy() {
         .sort((a, b) => Math.abs(a.f - pitchHz) - Math.abs(b.f - pitchHz));
       const threshold = entries[0]?.db ?? 15;
       setLevelDbfs(Math.min(-6, engine.hlToDbfs(threshold + sl, pitchHz)));
+      setLevelSource("calibrated");
     } else {
       setLevelDbfs(-36);
+      setLevelSource("conservative");
     }
   }, [block, plan, pitchHz, assessment]);
 
@@ -154,11 +163,24 @@ export default function Therapy() {
 
   async function startPlaying() {
     if (!block) return;
-    await engine.resume();
-    handleRef.current = startTherapy(block, levelDbfs);
-    startedAt.current = performance.now();
-    setPhase("playing");
-    setStatus(handleRef.current.status?.() ?? "");
+    try {
+      // Must happen inside the click handler — an AudioContext created outside a
+      // user gesture stays suspended and the block plays silently.
+      await engine.resume();
+      handleRef.current = startTherapy(block, levelDbfs);
+      startedAt.current = performance.now();
+      setPhase("playing");
+      setStatus(handleRef.current.status?.() ?? "");
+    } catch (error) {
+      stopPlayback();
+      setPhase("pre");
+      toast(
+        error instanceof Error
+          ? `Could not start audio: ${error.message}`
+          : "Could not start audio on this device.",
+        "crit"
+      );
+    }
   }
 
   function finishPlaying() {
@@ -197,6 +219,26 @@ export default function Therapy() {
     setElapsed(0);
   }
 
+  /**
+   * Build a plan from the latest completed assessment.
+   *
+   * Finalising an assessment normally creates the prescription automatically, so
+   * this is the recovery path for the case where a patient has a completed
+   * assessment but no active plan — previously that state dead-ended on an empty
+   * screen telling them to start an assessment they had already done.
+   */
+  async function generatePlan() {
+    setGenerating(true);
+    try {
+      prescription.setData(await api.therapy.generate(assessment?.id));
+      toast("Your programme is ready.", "ok");
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : "Could not build a plan.", "crit");
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   async function runAdaptation() {
     setAdapting(true);
     try {
@@ -213,19 +255,41 @@ export default function Therapy() {
     }
   }
 
-  if (prescription.loading) return <Loading label="Loading your plan" rows={4} />;
+  // Wait for the assessment too: the level derivation needs its audiogram, and
+  // rendering the player before it arrives would briefly show the conservative
+  // fallback level and then jump.
+  if (prescription.loading || latest.loading) return <Loading label="Loading your plan" rows={4} />;
   if (prescription.error) return <ErrorState error={prescription.error} retry={prescription.reload} />;
 
   if (!plan) {
+    // Two genuinely different states. Telling someone who has just finished an
+    // assessment to "start an assessment" is the kind of dead end that makes a
+    // screen look broken.
+    const hasAssessment = assessment?.status === "complete";
     return (
       <Panel bracketed>
         <EmptyState
-          title="No therapy plan yet"
-          body="Your plan is generated from your assessment measurements — the notch frequency comes from your pitch match, the level from your masking and discomfort thresholds."
+          title={hasAssessment ? "No active plan on your record" : "No therapy plan yet"}
+          body={
+            hasAssessment
+              ? "Your assessment is complete, so a programme can be built from it now — the notch frequency comes from your pitch match and the level from your masking and discomfort thresholds."
+              : "Your plan is generated from your assessment measurements — the notch frequency comes from your pitch match, the level from your masking and discomfort thresholds."
+          }
           action={
-            <Link className="btn btn--primary" to="/assessment">
-              Start an assessment
-            </Link>
+            hasAssessment ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={generatePlan}
+                disabled={generating}
+              >
+                {generating ? "Building your programme…" : "Build my programme"}
+              </button>
+            ) : (
+              <Link className="btn btn--primary" to="/assessment">
+                Start an assessment
+              </Link>
+            )
           }
         />
       </Panel>
@@ -255,8 +319,9 @@ export default function Therapy() {
             {plan.generated_by === "clinician_approved" ? " · clinician approved" : " · AI-generated, pending review"}
           </p>
         </div>
-        <div className="row row--tight">
+        <div className="row row--tight no-print">
           <button type="button" className="btn btn--sm" onClick={() => setShowSpectrum(true)}>
+            <IconVolume size={14} />
             Verify spectrum
           </button>
           <button type="button" className="btn btn--sm" onClick={runAdaptation} disabled={adapting}>
@@ -264,6 +329,29 @@ export default function Therapy() {
           </button>
         </div>
       </header>
+
+      {/* The adherence and assessment fetches are secondary — the programme is
+          still fully usable without them, so they degrade to a note rather than
+          replacing the page with an error. */}
+      {Boolean(adherence.error || latest.error) && (
+        <Panel tone="warn" tight>
+          <p className="meta">
+            Your programme loaded, but some supporting data did not:{" "}
+            {adherence.error ? "adherence history" : "your latest assessment"}. Playback and logging still
+            work.{" "}
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => {
+                if (adherence.error) adherence.reload();
+                if (latest.error) latest.reload();
+              }}
+            >
+              Retry
+            </button>
+          </p>
+        </Panel>
+      )}
 
       {contraindications.length > 0 && (
         <Panel tone="warn" title="Limits set for you specifically" bracketed>
@@ -314,9 +402,21 @@ export default function Therapy() {
                       </p>
                     </div>
                   </Panel>
+                  {levelSource === "conservative" && (
+                    <Panel tone="info" tight>
+                      <p className="meta">
+                        Your headphones have not been levelled on this device, so this block starts at a
+                        deliberately quiet fixed level rather than your prescribed{" "}
+                        {fmt.db(level.target_sensation_level_db, 0)} dB SL. Use the level fader to find the
+                        point where your tinnitus and the sound just blend.
+                      </p>
+                    </Panel>
+                  )}
+
                   <div className="row">
                     <button type="button" className="btn btn--primary btn--lg" onClick={startPlaying}>
-                      ▶ Start · {block.minutes} min
+                      <IconPlay size={16} />
+                      Start · {block.minutes} min
                     </button>
                     <button
                       type="button"
@@ -390,7 +490,8 @@ export default function Therapy() {
 
                   <div className="row">
                     <button type="button" className="btn btn--primary" onClick={finishPlaying}>
-                      ■ Finish session
+                      <IconStop size={15} />
+                      Finish session
                     </button>
                     <button
                       type="button"
@@ -474,7 +575,7 @@ export default function Therapy() {
                     </>
                   )}
                   {block.caution && (
-                    <p className="meta" style={{ color: "var(--warn)" }}>
+                    <p className="meta" style={{ color: "var(--warn-ink)" }}>
                       {block.caution}
                     </p>
                   )}
@@ -543,7 +644,19 @@ export default function Therapy() {
                 unit="dB SL"
                 size="md"
                 tone="signal"
-                note={fmt.titleCase(String(level.strategy ?? ""))}
+                note={
+                  <>
+                    {fmt.titleCase(String(level.strategy ?? ""))}
+                    {!engine.calibration.calibratedAt && (
+                      <>
+                        {" · "}
+                        <Link to="/assessment" style={{ color: "var(--warn-ink)" }}>
+                          level your headphones to deliver this
+                        </Link>
+                      </>
+                    )}
+                  </>
+                }
               />
             </Panel>
             <Panel tight>
@@ -575,8 +688,13 @@ export default function Therapy() {
                           {item.instruction}
                         </p>
                       )}
-                      <button type="button" className="btn btn--primary btn--sm btn--block" onClick={() => beginBlock(item)}>
-                        ▶ Start
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm btn--block"
+                        onClick={() => beginBlock(item)}
+                      >
+                        <IconPlay size={13} />
+                        Start
                       </button>
                     </div>
                   </Panel>

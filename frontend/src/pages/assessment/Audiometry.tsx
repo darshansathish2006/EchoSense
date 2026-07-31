@@ -372,7 +372,7 @@ export default function Audiometry({
                 <span className="meta">
                   Catch trials: {catchTrials}
                   {falsePositives > 0 && (
-                    <span style={{ color: "var(--crit)" }}> · {falsePositives} false positive</span>
+                    <span style={{ color: "var(--crit-ink)" }}> · {falsePositives} false positive</span>
                   )}
                 </span>
               </div>

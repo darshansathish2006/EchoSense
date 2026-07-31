@@ -68,6 +68,15 @@ const SECTIONS: Section[] = [
         },
       },
       {
+        label: "Getting around",
+        entry: {
+          what: "Everything is in the rail down the left: Overview, Assessment, Therapy, Diary, Support, Your ear, Results and this Guide. On a narrow screen the rail becomes a row of icons across the top.",
+          how: "The theme switch and the ? that replays the tour for the current screen sit in the bar along the top. Both themes are fully supported — nothing is hidden or unreadable in either.",
+          clinical:
+            "Clinicians see Caseload, Model card and Guide. Opening a patient from the caseload scopes the session to them and adds their patient-facing screens to the rail under their name, with a persistent banner and a one-click exit — so it is never ambiguous whose record is on screen.",
+        },
+      },
+      {
         label: "What you need",
         entry: {
           what: "Headphones — not speakers — and the quietest room you can find. About 10 minutes.",
@@ -87,7 +96,7 @@ const SECTIONS: Section[] = [
     route: "/assessment",
     audience: "both",
     intro:
-      "Three required steps, roughly 10 minutes, plus one optional 5-minute extra. Each step saves as you finish it, so you can stop and come back.",
+      "Three required steps, roughly 10 minutes, plus optional extras you are asked about rather than given. Each step saves as you finish it, so you can stop and come back.",
     entries: [
       {
         label: "Step 1 — About you",
@@ -119,12 +128,14 @@ const SECTIONS: Section[] = [
         },
       },
       {
-        label: "Step 3 — Questionnaires",
+        label: "Step 3 — How it affects you",
         entry: {
-          what: "38 short questions about how tinnitus affects your life, sleep, mood and stress. A few extra only if your answers indicate them.",
-          how: "Everyone answers the same core set. If your short anxiety, stress or sleep answers cross a threshold, the app adds the fuller questionnaire for that area — and tells you why it appeared.",
+          what: "38 short questions about how tinnitus affects your life, sleep, mood and stress. That is the whole required set. If your answers indicate a longer questionnaire, it is offered — and you can say 'not now'.",
+          how: "Nothing is ever asked twice. The longer anxiety and stress questionnaires contain the short ones you already answered, so they only add the five or six questions that are genuinely new. If you skip an offered questionnaire it is recorded as recommended and outstanding, so your clinician knows it is missing rather than assuming you scored well.",
           clinical:
-            "Core battery: THI-25 (3 subscales, MCID 7), 4 VAS scales, GAD-2, PHQ-2, PSS-4 and one tinnitus-specific sleep item. Stepped escalation — GAD-2 ≥3 → GAD-7; PSS-4 ≥6 → PSS-10; sleep item ≥2 → full PSQI; PHQ-2 ≥3 flags for PHQ-9 by the clinician. Short-form scores are never extrapolated onto long-form scales: if only the GAD-2 was administered, gad7_score stays null and the models handle the absence natively.",
+            "Core battery, 38 items: THI-25 (3 subscales, MCID 7), 4 VAS scales, GAD-2, PHQ-2, PSS-4 and one tinnitus-specific sleep item. Stepped escalation — GAD-2 ≥3 → GAD-7 (+5 items, not 7); PSS-4 ≥6 → PSS-10 (+6 items, not 10); sleep item ≥2 → PSQI (17 items; time in bed is derived from the bedtime and rise-time answers rather than asked a third time); PHQ-2 ≥3 flags for PHQ-9 by the clinician. Worst-case battery is 66 items rather than 73, with 38 required. Escalations are deferrable: a declined long form is written to derived.stepped_protocol.deferred and surfaces on the report as 'indicated but not administered', which is deliberately distinguishable from a negative screen. Short-form scores are never extrapolated onto long-form scales.",
+          limit:
+            "The THI is the one instrument here that is never shortened. It is the score treatment is judged against, its 7-point MCID only holds for the full 25 items, and it is the strongest single feature in the predictive models — a trimmed version would cost more clinically than the two minutes it would save.",
         },
       },
       {
@@ -154,8 +165,26 @@ const SECTIONS: Section[] = [
       {
         label: "How to use it",
         entry: {
-          what: "Pick a block, rate how loud your tinnitus is right now, press play, then rate it again at the end.",
-          how: "Those two ratings are the point. Over a few weeks the app can measure that one sound moves you 1.4 points and another moves you 0.2, and reallocate your time toward what actually works for you.",
+          what: "Pick a block, rate how loud your tinnitus is right now, press play, then rate it again at the end. Save the session and it goes on your record.",
+          how: "Those two ratings are the point. Over a few weeks the app can measure that one sound moves you 1.4 points and another moves you 0.2, and 'Adapt to my response' reallocates your daily minutes toward what actually works for you.",
+        },
+      },
+      {
+        label: "If the page says you have no plan",
+        entry: {
+          what: "If you have finished an assessment, there is a 'Build my programme' button that generates one from it. If you have not, the assessment comes first — there is nothing to build a plan from.",
+          how: "A plan is normally created the moment you finish an assessment, so this button is a recovery path rather than a routine step.",
+          clinical:
+            "POST /api/therapy/generate, scored from the latest complete assessment. Clinicians reach the same screen through the caseload: opening a patient scopes the session to them and their patient screens — Overview, Assessment, Therapy, Diary, Results, Support — appear in the rail under their name.",
+        },
+      },
+      {
+        label: "Why the volume may start low",
+        entry: {
+          what: "Your prescribed level is measured against your own hearing threshold. That only works if the app knows how loud your headphones are, which is what the calibration step in the assessment establishes.",
+          how: "Without a stored calibration for the device you are on, therapy starts at a deliberately quiet fixed level and tells you so, rather than guessing at a level that could be too loud. Use the fader to find the point where your tinnitus and the sound just blend.",
+          clinical:
+            "The engine's calibration is restored from the patient's saved device profile at session start, so dB SL targets are reachable on any screen rather than only inside the assessment flow. Where no calibration exists the player falls back to −36 dBFS and labels the level as uncalibrated.",
         },
       },
       {
@@ -250,6 +279,13 @@ const SECTIONS: Section[] = [
         },
       },
       {
+        label: "Crisis numbers are always on the page",
+        entry: {
+          what: "The panel at the bottom of the support column lists the crisis lines for your region, and each number is tappable — on a phone it dials.",
+          how: "They are shown at all times rather than hidden behind a link. You do not need to be in crisis to call one, and nobody should have to go looking for a phone number while distressed.",
+        },
+      },
+      {
         label: "Safety",
         entry: {
           what: "If you write something suggesting you might harm yourself, or describe an urgent medical sign, it stops and points you to real help immediately — and notifies your clinical team.",
@@ -288,11 +324,21 @@ const SECTIONS: Section[] = [
   {
     id: "numbers",
     icon: IconChart,
-    title: "Your numbers explained",
+    title: "Your results and what they mean",
     route: "/results",
     audience: "both",
-    intro: "What each score on your report actually measures.",
+    intro:
+      "The report opens on a plain-language summary. Everything technical is one click below it, and nothing was removed.",
     entries: [
+      {
+        label: "The two layers",
+        entry: {
+          what: "You land on a clinical summary: your overall hearing, how severe the tinnitus is, the key findings, things worth knowing, your risk indicators, and what happens next. Under it, 'View full clinical report' opens the complete technical report.",
+          how: "The summary answers the questions people actually arrive with, in sentences rather than numbers. The full report has the audiogram, every instrument score, the psychoacoustic measurements, the model's reasoning and the coding — open it whenever you want the detail, or take it to your appointment.",
+          clinical:
+            "The detail section opens expanded for clinicians and collapsed for patients. 'Print / PDF' always expands it first, so a printed report is never silently missing the audiogram because the reader had it collapsed.",
+        },
+      },
       {
         label: "THI — Tinnitus Handicap Inventory, /100",
         entry: {
@@ -479,9 +525,17 @@ const SECTIONS: Section[] = [
       {
         label: "Research extract",
         entry: {
-          what: "A de-identified CSV across the caseload.",
+          what: "A de-identified CSV across the caseload, from the button on the caseload header.",
           clinical:
-            "Consent-gated inclusion; MRN replaced by a salted SHA-256 pseudonym so records link longitudinally but cannot be re-identified; age banded into five-year groups, because exact age plus a rare audiometric profile is re-identifying in a small cohort.",
+            "Consent-gated inclusion; MRN replaced by a salted SHA-256 pseudonym so records link longitudinally but cannot be re-identified; age banded into five-year groups, because exact age plus a rare audiometric profile is re-identifying in a small cohort. 33 columns, one row per completed assessment, date-stamped filename.",
+        },
+      },
+      {
+        label: "Diary CSV",
+        entry: {
+          what: "Patients export their own diary from the Diary screen or the overview; clinicians get the same file for whichever patient they have open.",
+          clinical:
+            "15 columns, one row per day, UTF-8 with a BOM so Excel reads the multilingual free-text notes correctly, booleans as 1/0, triggers pipe-delimited in a single field, and a filename carrying the MRN and the export date. Exports are fetched with the session token and saved as a blob — a plain link cannot carry an Authorization header, which is why they used to fail silently.",
         },
       },
     ],
@@ -567,7 +621,7 @@ export default function Guide() {
                             paddingLeft: "var(--s3)",
                           }}
                         >
-                          <IconAlert size={15} style={{ color: "var(--warn)", marginTop: 2, flex: "none" }} />
+                          <IconAlert size={15} style={{ color: "var(--warn-ink)", marginTop: 2, flex: "none" }} />
                           <p className="meta" style={{ lineHeight: 1.6 }}>
                             {entry.limit}
                           </p>

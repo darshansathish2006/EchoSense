@@ -48,6 +48,24 @@ const CLINICIAN_NAV = [
   { to: "/guide", label: "Guide" },
 ];
 
+/**
+ * The patient screens a clinician can open while scoped to a patient.
+ *
+ * These routes already existed and already worked, but nothing in the rail
+ * linked to them — a clinician who wanted to see a patient's therapy programme
+ * had to type `/therapy`, and typing it *without* being scoped silently
+ * redirected back to the caseload. Listing them here makes the scoped state
+ * navigable instead of hidden.
+ */
+const CLINICIAN_PATIENT_NAV = [
+  { to: "/", label: "Overview", end: true },
+  { to: "/assessment", label: "Assessment" },
+  { to: "/therapy", label: "Therapy" },
+  { to: "/diary", label: "Diary" },
+  { to: "/results", label: "Results" },
+  { to: "/support", label: "Support" },
+];
+
 export default function App() {
   const session = useSession((s) => s.session);
   const booting = useSession((s) => s.booting);
@@ -101,43 +119,30 @@ export default function App() {
           </div>
 
           <nav className="rail__nav" aria-label="Main">
-            {nav.map((item) => {
-              const Icon = NAV_ICONS[item.to];
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  title={item.label}
-                  className={({ isActive }) => `rail__link${isActive ? " rail__link--active" : ""}`}
-                >
-                  {Icon && <Icon size={18} />}
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
+            {nav.map((item) => (
+              <RailLink key={item.to} to={item.to} end={item.end} label={item.label} />
+            ))}
+
+            {/* A clinician scoped to a patient gets that patient's screens as a
+                labelled second group, so it is always obvious which of the two
+                records the current screen belongs to. */}
             {isClinician && actingPatientId !== null && (
-              <NavLink
-                to="/"
-                className={({ isActive }) => `rail__link${isActive ? " rail__link--active" : ""}`}
-              >
-                <IconUser size={18} />
-                <span>Patient view</span>
-              </NavLink>
+              <>
+                <span className="rail__group">
+                  {actingPatientName ?? `Patient #${actingPatientId}`}
+                </span>
+                {CLINICIAN_PATIENT_NAV.map((item) => (
+                  <RailLink key={item.to} to={item.to} end={item.end} label={item.label} />
+                ))}
+              </>
             )}
           </nav>
 
           <div className="rail__foot">
             <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s3)" }}>
               <span
-                className="iconbadge"
-                style={{
-                  width: 32,
-                  height: 32,
-                  background: "var(--signal)",
-                  color: "#fff",
-                  borderColor: "rgba(255,255,255,0.3)",
-                }}
+                className="iconbadge iconbadge--sm iconbadge--solid"
+                style={{ borderColor: "var(--on-ink-line)" }}
               >
                 <IconUser size={16} />
               </span>
@@ -147,14 +152,14 @@ export default function App() {
                     display: "block",
                     fontSize: "var(--fs-tiny)",
                     fontWeight: 700,
-                    color: "var(--paper-raised)",
+                    color: "var(--on-ink)",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                   }}
                 >
                   {session.full_name}
                 </span>
-                <span style={{ display: "block", fontSize: "var(--fs-micro)", color: "rgba(255,255,255,0.5)" }}>
+                <span style={{ display: "block", fontSize: "var(--fs-micro)", color: "var(--on-ink-3)" }}>
                   {session.role}
                 </span>
               </span>
@@ -261,6 +266,21 @@ export default function App() {
       <Tour role={isClinician ? "clinician" : "patient"} state={tour} />
       <ToastStack />
     </HotkeyProvider>
+  );
+}
+
+function RailLink({ to, end, label }: { to: string; end?: boolean; label: string }) {
+  const Icon = NAV_ICONS[to];
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      title={label}
+      className={({ isActive }) => `rail__link${isActive ? " rail__link--active" : ""}`}
+    >
+      {Icon && <Icon size={18} />}
+      <span>{label}</span>
+    </NavLink>
   );
 }
 

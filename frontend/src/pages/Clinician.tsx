@@ -26,6 +26,7 @@ import {
   fmt,
   useAsync,
 } from "../components/ui";
+import { IconDownload } from "../components/icons";
 import { DistributionBars } from "../components/charts";
 
 type Filter = "all" | "flagged" | "unassessed" | "disengaged";
@@ -38,6 +39,25 @@ export default function Clinician() {
   const caseload = useAsync(() => api.clinician.caseload(), []);
   const alerts = useAsync(() => api.clinician.alerts(true), []);
   const cohort = useAsync(() => api.clinician.cohort(), []);
+  const [exporting, setExporting] = useState(false);
+
+  /**
+   * The extract is clinician-scoped and token-authenticated, so it is fetched
+   * with the auth header and saved as a blob. The previous plain `<a href>`
+   * reconstructed the URL by string-splitting another endpoint's URL and then
+   * hit the API unauthenticated — it always returned 401.
+   */
+  async function exportExtract() {
+    setExporting(true);
+    try {
+      const filename = await api.reports.downloadResearchExtract();
+      toast(`Downloaded ${filename}`, "ok");
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : "Could not build the extract.", "crit");
+    } finally {
+      setExporting(false);
+    }
+  }
   const appointments = useAsync(() => api.clinician.appointments(true), []);
 
   const [filter, setFilter] = useState<Filter>("all");
@@ -89,9 +109,15 @@ export default function Clinician() {
           </p>
         </div>
         <div className="row row--tight">
-          <a className="btn btn--sm btn--ghost" href={`${api.reports.diaryCsvUrl().split("/api/")[0]}/api/reports/research-extract.csv`}>
-            Research extract
-          </a>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={exportExtract}
+            disabled={exporting}
+          >
+            <IconDownload size={15} />
+            {exporting ? "Preparing…" : "Research extract"}
+          </button>
         </div>
       </header>
 

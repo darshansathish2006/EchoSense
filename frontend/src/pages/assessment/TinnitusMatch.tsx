@@ -516,7 +516,7 @@ export default function TinnitusMatch({
                       <span className="dim">
                         {fmt.hz(t.aHz)} / {fmt.hz(t.bHz)}
                       </span>
-                      <span style={{ color: "var(--signal)" }}>{fmt.hz(t.chosenHz)}</span>
+                      <span style={{ color: "var(--signal-ink)" }}>{fmt.hz(t.chosenHz)}</span>
                     </div>
                   ))
                 )}

@@ -221,9 +221,17 @@ export default function Assessment() {
           gad7_items: result.gad7_items,
           pss10_items: result.pss10_items,
           psqi_items: result.psqi_items,
+          escalated_instruments: result.escalated,
+          // A long form that was indicated but declined is recorded, not
+          // dropped: the clinician needs to see an outstanding recommendation,
+          // and "not asked" must never be confused with "asked and negative".
+          deferred_instruments: result.deferred,
         },
         ["thi", "vas", "gad2", "phq2", "pss4", "sleep_screen", ...result.escalated]
       );
+      if (result.deferred.length > 0) {
+        toast("Saved. The questionnaires you skipped are flagged for your clinician.", "info");
+      }
       setCompleted((prev) => new Set(prev).add("questionnaires"));
       // Offer the optional psychoacoustic battery rather than finalising straight
       // away — the patient chooses, having been told what it buys them.
@@ -556,7 +564,7 @@ export default function Assessment() {
 
               <div className="grid grid-2">
                 <Panel tone="sunken" tight>
-                  <span className="label" style={{ color: "var(--ok)" }}>
+                  <span className="label" style={{ color: "var(--ok-ink)" }}>
                     What it gives you
                   </span>
                   <ul className="stack stack-1" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)", marginTop: "var(--s2)" }}>

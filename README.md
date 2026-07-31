@@ -86,7 +86,7 @@ patients finish — an abandoned assessment has no clinical value at all.
 | --- | --- | --- | --- |
 | 1 | About you | 2 min | History, character, laterality — asked once, not twice |
 | 2 | Hearing check | 5 min | Calibration + adaptive audiometry; calibration **skipped entirely** for returning patients on the same headphones |
-| 3 | How it affects you | 3 min | 38-item stepped questionnaire core |
+| 3 | How it affects you | 3 min | 38-item stepped questionnaire core; long forms **offered, not imposed** |
 | — | Tinnitus matching | +5 min | **Optional**, offered with the trade-off stated |
 
 The reduction is *more* guideline-compliant, not less:
@@ -118,11 +118,25 @@ Real psychoacoustics, not sliders that produce numbers:
   as negative and flagged as a masking contraindication.
 - **Validated instruments, administered in steps.** Everyone completes a **38-item core**: THI-25
   (3 subscales, MCID 7), four VAS scales, GAD-2, PHQ-2, PSS-4 and one sleep item. The long forms —
-  GAD-7, PSS-10, PSQI — are administered **only when their screener is positive**, which is exactly
-  what those screeners exist for. Item banks come from the backend so the questionnaire shown and
-  the algorithm scoring it cannot drift apart. Short-form scores are never extrapolated onto a
-  long-form scale: if only the GAD-2 was given, `gad7_score` stays null and the models handle the
-  absence natively.
+  GAD-7, PSS-10, PSQI — are **offered only when their screener is positive**, which is exactly
+  what those screeners exist for, and three things keep the battery honest about its own length:
+
+  - **A long form only asks what its screener did not.** The GAD-2 *is* the first two GAD-7 items
+    and the PSS-4 *is* four of the PSS-10 items, so escalating adds 5 and 6 questions, not 7 and 10.
+    The screener answers merge into the same item bank server-side, so the full-length score is
+    still computed from the full published item set.
+  - **The PSQI derives time in bed** from the bedtime and rise-time answers it already has, rather
+    than asking a third question about the same interval — 17 items instead of 18.
+  - **An indicated long form can be deferred.** A declined instrument is recorded as
+    recommended-and-outstanding and shown on the report as *indicated but not administered*, which
+    is deliberately distinguishable from a negative screen.
+
+  Worst case is **66 items, of which 38 are required** (previously 73, all mandatory). Item banks
+  come from the backend so the questionnaire shown and the algorithm scoring it cannot drift apart.
+  Short-form scores are never extrapolated onto a long-form scale: if only the GAD-2 was given,
+  `gad7_score` stays null and the models handle the absence natively. The **THI is never
+  shortened** — its 7-point MCID only holds for the full 25 items and it is the strongest single
+  feature in the models, so trimming it would cost far more than the two minutes it would save.
 
 **On calibration, honestly.** A browser cannot know the sound pressure at the eardrum. Any web app
 claiming clinical-grade dB HL is lying. EchoSense levels a 1 kHz reference tone to a defined

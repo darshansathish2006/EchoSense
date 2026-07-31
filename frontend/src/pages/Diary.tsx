@@ -26,6 +26,7 @@ import {
   fmt,
   useAsync,
 } from "../components/ui";
+import { IconDownload } from "../components/icons";
 import { ChartLegend, TrendChart } from "../components/charts";
 
 const MOOD_LABELS: Record<string, string> = {
@@ -59,6 +60,26 @@ export default function Diary() {
     notes: "",
   });
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  /**
+   * Export the diary as CSV.
+   *
+   * This has to go through the API client rather than an `<a href>`: the
+   * endpoint is token-authenticated and a plain link navigation carries no
+   * Authorization header, so the old link returned 401 and downloaded nothing.
+   */
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const filename = await api.reports.downloadDiaryCsv();
+      toast(`Downloaded ${filename}`, "ok");
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : "Could not export your diary.", "crit");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   // Editing today's entry rather than creating a duplicate.
   useEffect(() => {
@@ -117,9 +138,15 @@ export default function Diary() {
             {analytics.data?.streak_days ? ` · ${analytics.data.streak_days}-day therapy streak` : ""}
           </p>
         </div>
-        <a className="btn btn--sm btn--ghost" href={api.reports.diaryCsvUrl()}>
-          Download CSV
-        </a>
+        <button
+          type="button"
+          className="btn btn--sm btn--ghost"
+          onClick={exportCsv}
+          disabled={exporting}
+        >
+          <IconDownload size={15} />
+          {exporting ? "Preparing…" : "Download CSV"}
+        </button>
       </header>
 
       <div className="grid grid-sidebar" style={{ ["--aside" as string]: "420px" }}>

@@ -26,44 +26,62 @@ import { IconMoon, IconSun } from "./icons";
 /* ------------------------------------------------------------------------- */
 
 /**
- * The mark: a soft-cornered tile with a waveform settling from a loud spike into
- * a calm line. It says "sound, measured, brought under control" without a single
- * literal ear or brain — and it is inline SVG, so there is no logo asset to load.
+ * The mark: a vermilion tile carrying an "E" whose three arms step shorter as
+ * they descend — a letterform and a decaying echo in the same figure, which is
+ * the product in one glyph.
+ *
+ * Three constraints drove it, and they are the reason it is built this way:
+ *
+ *  - **One colour on one tile.** Only two fills, and the glyph ink is a fixed
+ *    near-black rather than `var(--ink)`. The tile is always vermilion in both
+ *    themes, so a *themed* glyph would invert to bone on orange and lose its
+ *    contrast; a fixed dark ink holds against both `--signal` values (5.7:1 in
+ *    light, 7.9:1 in dark) and survives one-colour printing.
+ *  - **Legible at 18 px.** Bars, not strokes — the old waveform's 2.6 px path
+ *    collapsed into a smudge in the collapsed mobile rail.
+ *  - **No asset.** Inline SVG, so there is nothing to load, nothing to cache and
+ *    nothing to go missing offline.
  */
-/**
- * The mark: a vermilion square with a black waveform cut through it. Flat,
- * hard-edged and printable in one colour — a press mark, not an app icon.
- */
-export function BrandMark({ size = 34 }: { size?: number }) {
+const MARK_INK = "#17171b";
+
+export function BrandMark({ size = 34, title }: { size?: number; title?: string }) {
   return (
     <svg
       className="brand__mark"
       width={size}
       height={size}
       viewBox="0 0 36 36"
-      aria-hidden="true"
-      role="presentation"
+      role={title ? "img" : "presentation"}
+      aria-hidden={title ? undefined : true}
+      aria-label={title}
     >
+      {title && <title>{title}</title>}
       <rect x="0" y="0" width="36" height="36" rx="4" fill="var(--signal)" />
-      <path
-        d="M5 18h3.4l2.2-8 3 16 2.8-14 2.4 11 2-6 1.8 3H31"
-        fill="none"
-        stroke="#17171b"
-        strokeWidth="2.6"
-        strokeLinecap="butt"
-        strokeLinejoin="miter"
-      />
+      {/* stem */}
+      <rect x="7" y="8" width="3.6" height="20" fill={MARK_INK} />
+      {/* three arms, stepping shorter — the echo losing energy */}
+      <rect x="10.6" y="8" width="19" height="3.6" fill={MARK_INK} />
+      <rect x="10.6" y="16.2" width="13" height="3.6" fill={MARK_INK} />
+      <rect x="10.6" y="24.4" width="7" height="3.6" fill={MARK_INK} />
     </svg>
   );
 }
 
-export function Brand({ subtitle = "Tinnitus platform" }: { subtitle?: string }) {
+export function Brand({
+  subtitle = "Tinnitus platform",
+  size = 34,
+  large = false,
+}: {
+  subtitle?: string | null;
+  size?: number;
+  large?: boolean;
+}) {
   return (
-    <span className="brand">
-      <BrandMark />
-      <span>
+    <span className={`brand${large ? " brand--lg" : ""}`}>
+      <BrandMark size={large ? 46 : size} title="EchoSense" />
+      <span className="brand__text">
         <span className="brand__name">EchoSense</span>
-        <span className="brand__sub">{subtitle}</span>
+        {subtitle && <span className="brand__sub">{subtitle}</span>}
       </span>
     </span>
   );
@@ -269,7 +287,7 @@ export function Field({
     <label className="field">
       {label && <span className="label">{label}</span>}
       {children}
-      {error ? <span className="meta" style={{ color: "var(--crit)" }}>{error}</span> : hint ? <span className="meta">{hint}</span> : null}
+      {error ? <span className="meta" style={{ color: "var(--crit-ink)" }}>{error}</span> : hint ? <span className="meta">{hint}</span> : null}
     </label>
   );
 }
@@ -463,7 +481,7 @@ export function ErrorState({ error, retry }: { error: unknown; retry?(): void })
   return (
     <Panel tone="crit" tight>
       <div className="stack stack-2">
-        <span className="label" style={{ color: "var(--crit)" }}>
+        <span className="label" style={{ color: "var(--crit-ink)" }}>
           Request failed
         </span>
         <p style={{ fontSize: "var(--fs-small)" }}>{message}</p>

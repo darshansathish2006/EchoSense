@@ -163,6 +163,15 @@ class AssessmentSubmitSerializer(serializers.Serializer):
     gad2_items = serializers.DictField(required=False)
     phq2_items = serializers.DictField(required=False)
     sleep_screen_items = serializers.DictField(required=False)
+    # Which indicated long forms were completed, and which the patient deferred.
+    # Recorded so an absent long-form score can be read as "declined, still
+    # recommended" rather than "screened negative".
+    escalated_instruments = serializers.ListField(
+        child=serializers.CharField(max_length=32), required=False
+    )
+    deferred_instruments = serializers.ListField(
+        child=serializers.CharField(max_length=32), required=False
+    )
 
     def validate_audiogram(self, value: dict) -> dict:
         for ear, thresholds in value.items():

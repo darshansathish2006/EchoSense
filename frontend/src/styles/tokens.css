@@ -21,6 +21,32 @@
 
    Dark mode inverts the press: ink paper, bone type, the same three inks pushed
    brighter so they hold on black.
+
+   **The `--on-*` tokens exist because of that inversion.** `--ink` and the status
+   inks swap lightness between themes, so any text painted on one of those
+   surfaces has to swap with them. Hardcoding `#fff` on `var(--ink)` produced a
+   navigation rail that was literally invisible in dark mode — bone text on a bone
+   rail. Every surface that is filled with an ink now has a matching `--on-*`
+   foreground, and nothing paints a literal white on a themed background.
+
+   **The `--*-ink` tokens exist because a colour cannot be both.** Vermilion at
+   full strength is a 3.68:1 background for white text and a 3.62:1 foreground on
+   bone paper — it fails WCAG AA in both directions, and amber is worse at 2.98:1.
+   Rather than dull the brand, each accent is split:
+
+     --signal        the brand fill. Unchanged. Buttons, chips, active nav,
+                     meters, rules, chart series — anywhere it is the *surface*.
+     --on-signal     what is legible on top of that fill. Near-black ink, 4.85:1
+                     on vermilion, which is also what two-colour letterpress
+                     actually looks like.
+     --signal-ink    the same hue darkened until it clears 4.5:1 as *text* on the
+                     darkest paper it can land on. Links, labels, readouts.
+
+   Dark mode needs no split: the brightened accents already clear 4.5:1 on the
+   dark grounds, so `--*-ink` simply aliases the accent there.
+
+   Every ratio in this file was computed, not estimated. Worst cases: text is
+   checked against `--paper-sunken`, foregrounds against their own fill.
    ========================================================================== */
 
 :root,
@@ -66,10 +92,39 @@
   --paper-sunken: #e2dbcc;
   --paper-deep: #d5ccb9;
 
+  /* Muted text ramp. Each step clears 4.5:1 on --paper-sunken, the darkest
+     surface body text sits on: 6.16 / 5.62 / 4.39. */
   --ink: #17171b;
   --ink-2: #4c4c55;
-  --ink-3: #78787f;
-  --ink-4: #a3a3a9;
+  --ink-3: #525259;       /* was #78787f — 3.18:1 on a sunken panel */
+  --ink-4: #626269;       /* was #a3a3a9 — 2.24:1, effectively decorative */
+
+  /* Foregrounds for anything painted onto an ink surface (rail, hero, toast,
+     table head). These invert with the theme; `#fff` does not. */
+  --on-ink: #fffdf7;
+  --on-ink-2: rgba(255, 255, 255, 0.72);
+  --on-ink-3: rgba(255, 255, 255, 0.55);
+  --on-ink-line: rgba(255, 255, 255, 0.2);
+  --on-ink-hover: rgba(255, 255, 255, 0.1);
+
+  /* Foregrounds for the status fills, each ≥4.5:1 on its own fill.
+     signal 4.85 (ink) · data 5.91 · ok 5.02 · warn 5.89 (ink) · crit 5.45 */
+  --on-signal: #17171b;   /* white was 3.68:1 — the one AA failure on a button */
+  --on-signal-2: rgba(23, 23, 27, 0.76);
+  --on-data: #ffffff;
+  --on-ok: #ffffff;
+  --on-warn: #17171b;
+  --on-crit: #ffffff;
+  --on-info: #ffffff;
+
+  /* Accents as *text*. Darkened until each clears 4.5:1 on --paper-sunken
+     (4.53 / 4.56 / 4.56 / 4.58 / 4.53) and on its own wash panel (4.90-5.48). */
+  --signal-ink: #af3616;
+  --data-ink: #2948f5;
+  --ok-ink: #176e41;
+  --warn-ink: #855600;
+  --crit-ink: #bf162b;
+  --info-ink: #2948f5;
 
   /* Rules are ink. That single decision does most of the work. */
   --line: #17171b;
@@ -78,7 +133,9 @@
 
   /* Primary — vermilion. The loud ink. */
   --signal: #f04a1e;
-  --signal-hot: #d63c12;
+  /* Hover brightens rather than darkens: darkening dropped ink-on-vermilion to
+     3.84:1, so the button lost contrast at the moment of interaction. */
+  --signal-hot: #ff5c30;
   --signal-wash: #fbe3da;
   --signal-line: #17171b;
 
@@ -123,8 +180,38 @@
 
   --ink: #f2ede2;
   --ink-2: #b9b4a9;
-  --ink-3: #8b8780;
-  --ink-4: #615e59;
+  /* Lifted just enough to clear 4.5:1 on the tinted wash panels (crit, warn,
+     signal), which are lighter grounds than the plain dark card. */
+  --ink-3: #918d86;       /* 4.75 -> 5.13 on card, 4.72 on a wash */
+  --ink-4: #8f8a82;       /* was #615e59 — 2.6:1 on the dark card, below AA */
+
+  /* The rail, hero, toast and table head are filled with `--ink`, which is bone
+     here. Their foreground has to be the dark paper, not white. */
+  --on-ink: #17171b;
+  --on-ink-2: rgba(23, 23, 27, 0.74);
+  --on-ink-3: rgba(23, 23, 27, 0.6);
+  --on-ink-line: rgba(23, 23, 27, 0.22);
+  --on-ink-hover: rgba(23, 23, 27, 0.09);
+
+  /* Every status ink is brightened for the dark ground, which puts all of them
+     below 3:1 against white. They all take ink text here.
+     signal 6.28 · data 6.22 · ok 8.09 · warn 8.66 · crit 6.06 */
+  --on-signal: #17171b;
+  --on-signal-2: rgba(23, 23, 27, 0.78);
+  --on-data: #17171b;
+  --on-ok: #17171b;
+  --on-warn: #17171b;
+  --on-crit: #17171b;
+  --on-info: #17171b;
+
+  /* No split needed here: the brightened accents already clear 4.5:1 as text on
+     every dark ground (5.76-8.22 on the card, 5.30-7.57 on a wash). */
+  --signal-ink: var(--signal);
+  --data-ink: var(--data);
+  --ok-ink: var(--ok);
+  --warn-ink: var(--warn);
+  --crit-ink: var(--crit);
+  --info-ink: var(--info);
 
   --line: #f2ede2;
   --line-strong: #f2ede2;

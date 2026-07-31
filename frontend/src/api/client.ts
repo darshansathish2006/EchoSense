@@ -111,6 +111,113 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 /* ------------------------------------------------------------------------- */
+/* File download                                                              */
+/* ------------------------------------------------------------------------- */
+/**
+ * Fetch an authenticated endpoint and save the response as a file.
+ *
+ * A plain `<a href>` cannot do this: browser navigation carries no
+ * `Authorization` header, so every export link was landing on a 401 and the
+ * download silently produced nothing. The bytes have to be fetched with the
+ * token attached and handed to the browser as a blob.
+ *
+ * The server's own `Content-Disposition` filename wins when present, so the
+ * name stays correct (and MRN-stamped) without the client guessing it.
+ */
+export async function downloadFile(
+  path: string,
+  fallbackName: string,
+  options: Omit<RequestOptions, "raw"> = {}
+): Promise<string> {
+  const { method = "GET", body, query, scoped = true, signal } = options;
+  const url = new URL(BASE + path);
+
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== null && value !== undefined && value !== "") url.searchParams.set(key, String(value));
+    }
+  }
+  if (scoped && actingPatientId !== null && !url.searchParams.has("patient_id")) {
+    url.searchParams.set("patient_id", String(actingPatientId));
+  }
+
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+
+  const response = await fetch(url.toString(), {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    let detail = `${response.status} ${response.statusText}`;
+    try {
+      const parsed = await response.json();
+      if (typeof (parsed as { detail?: unknown }).detail === "string") {
+        detail = (parsed as { detail: string }).detail;
+      }
+    } catch {
+      /* non-JSON error body */
+    }
+    const error = new ApiError(response.status, detail);
+    if (error.isAuth && response.status === 401) authFailureHandlers.forEach((h) => h());
+    throw error;
+  }
+
+  const filename = filenameFrom(response.headers.get("content-disposition")) ?? fallbackName;
+  saveBlob(await response.blob(), filename);
+  return filename;
+}
+
+/** Pull the filename out of a Content-Disposition header, RFC 5987 form first. */
+function filenameFrom(header: string | null): string | null {
+  if (!header) return null;
+  const encoded = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      /* fall through to the plain form */
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : null;
+}
+
+/**
+ * Hand a blob to the browser as a download.
+ *
+ * The anchor is attached to the document before clicking — a detached anchor is
+ * ignored by Firefox — and the object URL is revoked on a later task rather than
+ * immediately, because revoking synchronously after `click()` can cancel the
+ * download in Chromium before it has read the blob.
+ */
+export function saveBlob(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  window.setTimeout(() => {
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+  }, 2000);
+}
+
+/** `2026-07-31` — used to stamp export filenames. */
+function today(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/* ------------------------------------------------------------------------- */
 /* Types (mirroring the backend response shapes we depend on)                 */
 /* ------------------------------------------------------------------------- */
 export interface Session {
@@ -473,11 +580,13 @@ export const api = {
       request<any>("/api/reports/fhir", { query: assessmentId ? { assessment_id: assessmentId } : undefined }),
     noteDraft: (assessmentId?: number) =>
       request<any>("/api/reports/note-draft", { query: assessmentId ? { assessment_id: assessmentId } : undefined }),
-    diaryCsvUrl: () => {
-      const url = new URL(BASE + "/api/reports/diary.csv");
-      if (actingPatientId !== null) url.searchParams.set("patient_id", String(actingPatientId));
-      return url.toString();
-    },
+    /** Downloads the patient's diary as CSV. Resolves to the saved filename. */
+    downloadDiaryCsv: () => downloadFile("/api/reports/diary.csv", `echosense-diary-${today()}.csv`),
+    /** Clinician-only de-identified cohort extract. */
+    downloadResearchExtract: () =>
+      downloadFile("/api/reports/research-extract.csv", `echosense-research-extract-${today()}.csv`, {
+        scoped: false,
+      }),
   },
 
   ml: {

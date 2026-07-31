@@ -66,10 +66,19 @@ if DATABASE_URL.startswith("postgres"):
         }
     }
 else:
+    # `sqlite:///<path>` selects an alternative file. The verification harness
+    # uses it to run smoke tests against a disposable database so exercising the
+    # API never writes audit rows into the demo data.
+    if DATABASE_URL.startswith("sqlite"):
+        raw = DATABASE_URL.split("://", 1)[-1].lstrip("/") or "echosense.sqlite3"
+        sqlite_path = Path(raw) if Path(raw).is_absolute() else BASE_DIR / raw
+    else:
+        sqlite_path = BASE_DIR / "echosense.sqlite3"
+
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "echosense.sqlite3",
+            "NAME": sqlite_path,
             "OPTIONS": {
                 # WAL keeps concurrent reads from blocking the writer, so the demo
                 # database behaves like the production Postgres under load.
@@ -124,7 +133,15 @@ SIMPLE_JWT = {
 # --------------------------------------------------------------------------- #
 CORS_ALLOWED_ORIGIN_REGEXES = [r"^http://(localhost|127\.0\.0\.1):\d+$"]
 CORS_ALLOW_CREDENTIALS = True
-CORS_EXPOSE_HEADERS = ["X-Process-Time", "X-Consented-Patients", "X-Rows"]
+# Content-Disposition must be exposed explicitly: it is not a CORS-safelisted
+# response header, so without this the SPA's fetch-based downloader cannot read
+# the server's filename and every export would fall back to a generic name.
+CORS_EXPOSE_HEADERS = [
+    "X-Process-Time",
+    "X-Consented-Patients",
+    "X-Rows",
+    "Content-Disposition",
+]
 
 # --------------------------------------------------------------------------- #
 # Domain settings (read via echosense.appconfig by the framework-free packages)

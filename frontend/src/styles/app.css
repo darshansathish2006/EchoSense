@@ -40,7 +40,7 @@ img, svg, canvas { display: block; max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-::selection { background: var(--signal); color: var(--paper-raised); }
+::selection { background: var(--signal); color: var(--on-signal); }
 
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: var(--paper-sunken); }
@@ -64,7 +64,7 @@ h3 { font-size: var(--fs-h3); }
 h4 { font-size: var(--fs-h4); }
 
 p { text-wrap: pretty; }
-a { color: var(--signal); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a { color: var(--signal-ink); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 strong { font-weight: 750; color: var(--ink); }
 
 code, kbd, .mono {
@@ -84,7 +84,7 @@ code, kbd, .mono {
   color: var(--ink-2);
   display: block;
 }
-.label--signal { color: var(--signal); }
+.label--signal { color: var(--signal-ink); }
 .label--inline { display: inline; }
 
 .meta { font-size: var(--fs-tiny); color: var(--ink-3); line-height: 1.55; }
@@ -111,6 +111,7 @@ code, kbd, .mono {
 .stack-1 { --gap: var(--s1); }
 .stack-2 { --gap: var(--s2); }
 .stack-3 { --gap: var(--s3); }
+.stack-4 { --gap: var(--s4); }
 .stack-5 { --gap: var(--s5); }
 .stack-6 { --gap: var(--s6); }
 .stack-8 { --gap: var(--s8); }
@@ -179,7 +180,7 @@ code, kbd, .mono {
   width: var(--rail);
   flex: none;
   background: var(--ink);
-  color: var(--paper-raised);
+  color: var(--on-ink);
   border-right: var(--hairline) solid var(--ink);
   display: flex;
   flex-direction: column;
@@ -187,11 +188,24 @@ code, kbd, .mono {
   z-index: 60;
 }
 .rail__brand { padding: 0 var(--s5) var(--s5); }
-.rail__nav { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--s3); flex: 1; }
-.rail__foot { padding: var(--s4) var(--s5) 0; border-top: var(--hairline) solid rgba(255, 255, 255, 0.18); }
+.rail__nav { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--s3); flex: 1; overflow-y: auto; }
+.rail__foot { padding: var(--s4) var(--s5) 0; border-top: var(--hairline) solid var(--on-ink-line); }
 
-.rail .brand__name { color: var(--paper-raised); }
-.rail .brand__sub { color: rgba(255, 255, 255, 0.55); }
+.rail .brand__name { color: var(--on-ink); }
+.rail .brand__sub { color: var(--on-ink-3); }
+
+/* A labelled divider inside the rail, used to separate the clinician's own
+   screens from the patient screens they are currently scoped into. */
+.rail__group {
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  color: var(--on-ink-3);
+  padding: var(--s4) var(--s3) var(--s2);
+  border-top: var(--hairline) solid var(--on-ink-line);
+  margin-top: var(--s3);
+}
 
 .rail__link {
   display: flex;
@@ -199,7 +213,7 @@ code, kbd, .mono {
   gap: var(--s3);
   padding: 11px var(--s3);
   border-radius: var(--radius-sm);
-  color: rgba(255, 255, 255, 0.68);
+  color: var(--on-ink-2);
   text-decoration: none;
   font-size: var(--fs-small);
   font-weight: 620;
@@ -207,14 +221,8 @@ code, kbd, .mono {
   position: relative;
   transition: color 0.12s ease, background 0.12s ease;
 }
-.rail__link:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
-.rail__link--active { color: var(--ink); background: var(--signal); font-weight: 750; }
-.rail__link--active::after {
-  content: "";
-  position: absolute;
-  right: -var(--s3);
-  inset-block: 0;
-}
+.rail__link:hover { color: var(--on-ink); background: var(--on-ink-hover); }
+.rail__link--active { color: var(--on-signal); background: var(--signal); font-weight: 750; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
@@ -248,11 +256,63 @@ code, kbd, .mono {
     overflow-x: auto;
   }
   .rail__brand { padding: 0 var(--s4) 0 0; }
-  .rail__nav { flex-direction: row; padding: 0; flex: 1; }
+  /* The rail is a horizontal strip here, so vertical scrolling would clip it. */
+  .rail__nav { flex-direction: row; padding: 0; flex: 1; overflow-y: visible; }
   .rail__foot { display: none; }
   .rail__link span { display: none; }
   .rail__link { padding: 9px 11px; }
+  /* The patient-scope divider is a horizontal rule in the vertical rail; as a
+     row it becomes a vertical one, and its label would eat the whole strip. */
+  .rail__group {
+    padding: 0 var(--s2);
+    margin: 0 var(--s1);
+    border-top: none;
+    border-left: var(--hairline) solid var(--on-ink-line);
+    align-self: stretch;
+    overflow: hidden;
+    text-indent: -9999px;
+    width: 1px;
+  }
+  .brand__sub { display: none; }
 }
+
+/* ==========================================================================
+   Brand lockup
+   ==========================================================================
+   The mark and the wordmark are one object: they align on a shared optical
+   baseline and scale together, so the logo looks identical in the rail, on the
+   login screen and at the head of a printed report. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+.brand__mark { flex: none; display: block; }
+.brand__text { display: flex; flex-direction: column; min-width: 0; }
+.brand__name {
+  font-family: var(--font-display);
+  font-size: var(--brand-size, 1.0625rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.brand__sub {
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand--lg { --brand-size: 1.625rem; gap: var(--s4); }
 
 /* ==========================================================================
    Panel — a printed block
@@ -345,11 +405,14 @@ code, kbd, .mono {
 .readout--sm { --size: 1.5rem; }
 .readout--md { --size: 2.125rem; }
 .readout--lg { --size: var(--fs-readout-lg); }
-.readout--signal .readout__value { color: var(--signal); }
-.readout--data .readout__value { color: var(--data); }
-.readout--crit .readout__value { color: var(--crit); }
-.readout--warn .readout__value { color: var(--warn); }
-.readout--ok .readout__value { color: var(--ok); }
+/* Readouts take the text variants. They are display-size and would technically
+   pass at the 3:1 large-text threshold, but a number a clinician acts on should
+   not depend on the reader knowing which threshold applies to it. */
+.readout--signal .readout__value { color: var(--signal-ink); }
+.readout--data .readout__value { color: var(--data-ink); }
+.readout--crit .readout__value { color: var(--crit-ink); }
+.readout--warn .readout__value { color: var(--warn-ink); }
+.readout--ok .readout__value { color: var(--ok-ink); }
 .readout--empty .readout__value { color: var(--ink-4); }
 .readout__note { font-size: var(--fs-micro); color: var(--ink-3); line-height: 1.45; }
 
@@ -373,12 +436,12 @@ code, kbd, .mono {
   line-height: 1.45;
 }
 
-.chip--signal { background: var(--signal); color: #fff; border-color: var(--signal); }
-.chip--data { background: var(--data); color: #fff; border-color: var(--data); }
-.chip--ok { background: var(--ok); color: #fff; border-color: var(--ok); }
-.chip--warn { background: var(--warn); color: #fff; border-color: var(--warn); }
-.chip--crit { background: var(--crit); color: #fff; border-color: var(--crit); }
-.chip--info { background: var(--info); color: #fff; border-color: var(--info); }
+.chip--signal { background: var(--signal); color: var(--on-signal); border-color: var(--signal); }
+.chip--data { background: var(--data); color: var(--on-data); border-color: var(--data); }
+.chip--ok { background: var(--ok); color: var(--on-ok); border-color: var(--ok); }
+.chip--warn { background: var(--warn); color: var(--on-warn); border-color: var(--warn); }
+.chip--crit { background: var(--crit); color: var(--on-crit); border-color: var(--crit); }
+.chip--info { background: var(--info); color: var(--on-info); border-color: var(--info); }
 .chip--ghost { background: transparent; border-color: var(--line-faint); color: var(--ink-3); }
 .chip--solid { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
@@ -418,17 +481,17 @@ code, kbd, .mono {
 .btn:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--ink); }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
 
-.btn--primary { --btn-bg: var(--signal); --btn-fg: #fff; --btn-bd: var(--ink); }
+.btn--primary { --btn-bg: var(--signal); --btn-fg: var(--on-signal); --btn-bd: var(--ink); }
 .btn--primary:hover:not(:disabled) { --btn-bg: var(--signal-hot); }
 
-.btn--ink { --btn-bg: var(--ink); --btn-fg: var(--paper-raised); --btn-bd: var(--ink); }
+.btn--ink { --btn-bg: var(--ink); --btn-fg: var(--on-ink); --btn-bd: var(--ink); }
 
 .btn--ghost { --btn-bg: transparent; --btn-bd: transparent; --btn-fg: var(--ink-2); box-shadow: none; }
 .btn--ghost:hover:not(:disabled) { background: var(--paper-sunken); box-shadow: none; transform: none; }
 .btn--ghost:active:not(:disabled) { transform: none; }
 
 .btn--danger { --btn-bg: var(--paper-raised); --btn-fg: var(--crit); --btn-bd: var(--crit); }
-.btn--danger:hover:not(:disabled) { --btn-bg: var(--crit); --btn-fg: #fff; }
+.btn--danger:hover:not(:disabled) { --btn-bg: var(--crit); --btn-fg: var(--on-crit); }
 
 .btn--lg { font-size: var(--fs-body); padding: 14px var(--s6); min-height: 52px; box-shadow: var(--shadow); }
 .btn--lg:hover:not(:disabled) { box-shadow: 5px 5px 0 var(--ink); }
@@ -440,7 +503,7 @@ code, kbd, .mono {
 .btn-group .btn { border: none; border-right: var(--hairline) solid var(--ink); border-radius: 0; box-shadow: none; }
 .btn-group .btn:hover:not(:disabled) { transform: none; box-shadow: none; background: var(--paper-sunken); }
 .btn-group .btn:last-child { border-right: none; }
-.btn-group .btn[aria-pressed="true"] { background: var(--ink); color: var(--paper-raised); }
+.btn-group .btn[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
 
 /* ==========================================================================
    Forms
@@ -527,10 +590,11 @@ code, kbd, .mono {
 .option:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink); }
 .option[aria-pressed="true"] {
   background: var(--signal);
-  color: #fff;
+  color: var(--on-signal);
   font-weight: 700;
   box-shadow: var(--shadow-sm);
 }
+.option[aria-pressed="true"] .meta { color: var(--on-signal-2); }
 .option__key {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
@@ -542,7 +606,11 @@ code, kbd, .mono {
   padding: 1px 6px;
   flex: none;
 }
-.option[aria-pressed="true"] .option__key { background: #fff; color: var(--signal); border-color: #fff; }
+.option[aria-pressed="true"] .option__key {
+  background: var(--paper-raised);
+  color: var(--ink);
+  border-color: var(--paper-raised);
+}
 
 .check { display: inline-flex; align-items: center; gap: var(--s2); cursor: pointer; font-size: var(--fs-small); }
 .check input { accent-color: var(--signal); width: 18px; height: 18px; }
@@ -581,7 +649,7 @@ code, kbd, .mono {
   font-weight: 800;
   letter-spacing: var(--track-label);
   text-transform: uppercase;
-  color: var(--paper-raised);
+  color: var(--on-ink);
   padding: var(--s2) var(--s3);
   background: var(--ink);
   white-space: nowrap;
@@ -614,8 +682,8 @@ code, kbd, .mono {
   gap: 2px;
 }
 .steprail__step:disabled { cursor: not-allowed; opacity: 0.45; }
-.steprail__step[data-state="active"] { background: var(--signal); color: #fff; box-shadow: var(--shadow-sm); }
-.steprail__step[data-state="done"] { background: var(--ink); color: var(--paper-raised); }
+.steprail__step[data-state="active"] { background: var(--signal); color: var(--on-signal); box-shadow: var(--shadow-sm); }
+.steprail__step[data-state="done"] { background: var(--ink); color: var(--on-ink); }
 .steprail__n { font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.06em; opacity: 0.75; }
 .steprail__label {
   font-size: var(--fs-small);
@@ -638,8 +706,8 @@ code, kbd, .mono {
   font-size: var(--fs-small);
   line-height: 1.6;
 }
-.msg--user .msg__body { background: var(--signal); color: #fff; }
-.msg--user .msg__body strong { color: #fff; }
+.msg--user .msg__body { background: var(--signal); color: var(--on-signal); }
+.msg--user .msg__body strong { color: var(--on-signal); }
 .msg--crisis .msg__body { background: var(--crit-wash); border-color: var(--crit); border-width: 2px; }
 .msg__body p + p { margin-top: var(--s3); }
 .msg__body ul { margin: var(--s2) 0; padding-left: var(--s5); }
@@ -653,10 +721,10 @@ code, kbd, .mono {
   font-size: var(--fs-micro);
   font-weight: 800;
   background: var(--ink);
-  color: var(--paper-raised);
+  color: var(--on-ink);
   border: var(--hairline) solid var(--ink);
 }
-.msg--user .msg__avatar { background: var(--signal); color: #fff; }
+.msg--user .msg__avatar { background: var(--signal); color: var(--on-signal); }
 
 /* ==========================================================================
    Icon badge
@@ -672,13 +740,15 @@ code, kbd, .mono {
   color: var(--ink);
   border: var(--hairline) solid var(--ink);
 }
-.iconbadge--data { background: var(--data); color: #fff; }
-.iconbadge--ok { background: var(--ok); color: #fff; }
-.iconbadge--warn { background: var(--warn); color: #fff; }
-.iconbadge--crit { background: var(--crit); color: #fff; }
-.iconbadge--info { background: var(--info); color: #fff; }
+.iconbadge--data { background: var(--data); color: var(--on-data); }
+.iconbadge--ok { background: var(--ok); color: var(--on-ok); }
+.iconbadge--warn { background: var(--warn); color: var(--on-warn); }
+.iconbadge--crit { background: var(--crit); color: var(--on-crit); }
+.iconbadge--info { background: var(--info); color: var(--on-info); }
+.iconbadge--ink { background: var(--ink); color: var(--on-ink); }
 .iconbadge--lg { width: 54px; height: 54px; }
-.iconbadge--solid { background: var(--signal); color: #fff; }
+.iconbadge--sm { width: 32px; height: 32px; border-radius: var(--radius-sm); }
+.iconbadge--solid { background: var(--signal); color: var(--on-signal); }
 
 /* ==========================================================================
    Action block
@@ -706,11 +776,11 @@ code, kbd, .mono {
 .action__sub { font-size: var(--fs-tiny); color: var(--ink-3); display: block; margin-top: 2px; }
 .action__go { color: var(--ink); flex: none; }
 
-.action--primary { background: var(--signal); color: #fff; box-shadow: var(--shadow); }
-.action--primary .action__title { color: #fff; }
-.action--primary .action__sub { color: rgba(255, 255, 255, 0.85); }
-.action--primary .action__go { color: #fff; }
-.action--primary .iconbadge { background: #fff; color: var(--signal); border-color: var(--ink); }
+.action--primary { background: var(--signal); color: var(--on-signal); box-shadow: var(--shadow); }
+.action--primary .action__title { color: var(--on-signal); }
+.action--primary .action__sub { color: var(--on-signal-2); }
+.action--primary .action__go { color: var(--on-signal); }
+.action--primary .iconbadge { background: var(--paper-raised); color: var(--ink); border-color: var(--ink); }
 .action--primary:hover { box-shadow: 6px 6px 0 var(--ink); }
 
 /* ==========================================================================
@@ -744,15 +814,15 @@ code, kbd, .mono {
   font-weight: 700;
 }
 .stat--signal { background: var(--signal); border-color: var(--ink); }
-.stat--signal .stat__value, .stat--signal .stat__label { color: #fff; }
+.stat--signal .stat__value, .stat--signal .stat__label { color: var(--on-signal); }
 .stat--data { background: var(--data); border-color: var(--ink); }
-.stat--data .stat__value, .stat--data .stat__label { color: #fff; }
+.stat--data .stat__value, .stat--data .stat__label { color: var(--on-data); }
 .stat--ok { background: var(--ok); border-color: var(--ink); }
-.stat--ok .stat__value, .stat--ok .stat__label { color: #fff; }
+.stat--ok .stat__value, .stat--ok .stat__label { color: var(--on-ok); }
 .stat--warn { background: var(--warn); border-color: var(--ink); }
-.stat--warn .stat__value, .stat--warn .stat__label { color: #fff; }
+.stat--warn .stat__value, .stat--warn .stat__label { color: var(--on-warn); }
 .stat--crit { background: var(--crit); border-color: var(--ink); }
-.stat--crit .stat__value, .stat--crit .stat__label { color: #fff; }
+.stat--crit .stat__value, .stat--crit .stat__label { color: var(--on-crit); }
 
 /* ==========================================================================
    Hero — a poster block
@@ -763,12 +833,13 @@ code, kbd, .mono {
   border-radius: var(--radius);
   padding: var(--s10) var(--s8);
   background: var(--ink);
-  color: var(--paper-raised);
+  color: var(--on-ink);
   border: var(--hairline) solid var(--ink);
   box-shadow: var(--shadow);
 }
-.hero h1, .hero h2 { color: var(--paper-raised); }
-.hero .lead { color: rgba(255, 255, 255, 0.78); }
+.hero h1, .hero h2 { color: var(--on-ink); }
+.hero .lead { color: var(--on-ink-2); }
+.hero .meta { color: var(--on-ink-3); }
 .hero .tickrule { background: var(--signal); }
 .hero__art { position: absolute; inset: 0; opacity: 0.28; pointer-events: none; color: var(--signal); }
 
@@ -785,6 +856,148 @@ code, kbd, .mono {
   flex-wrap: wrap;
 }
 .pagehead__title { display: flex; flex-direction: column; gap: var(--s2); }
+
+/* ==========================================================================
+   Status card — the plain-language verdict block on the results summary
+   ==========================================================================
+   A patient reading their own report needs the conclusion before the evidence.
+   This is a heading, a one-word verdict at readout size, a plain sentence and an
+   optional scale — in that order, with a colour-coded left edge so the whole
+   column can be skimmed for anything that is not "fine". Colour is never the
+   only signal: the verdict word and the icon carry the same information. */
+.statuscard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--paper-raised);
+  border: var(--hairline) solid var(--ink);
+  border-left: 5px solid var(--tone, var(--ink-3));
+  border-radius: var(--radius);
+  height: 100%;
+}
+.statuscard__head { display: flex; align-items: center; gap: var(--s3); }
+.statuscard__verdict {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  /* Text takes the accessible variant; the 5px edge above keeps the brand one. */
+  color: var(--tone-ink, var(--ink));
+}
+.statuscard__body { font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+.statuscard--ok { --tone: var(--ok); --tone-ink: var(--ok-ink); }
+.statuscard--warn { --tone: var(--warn); --tone-ink: var(--warn-ink); }
+.statuscard--crit { --tone: var(--crit); --tone-ink: var(--crit-ink); }
+.statuscard--data { --tone: var(--data); --tone-ink: var(--data-ink); }
+.statuscard--signal { --tone: var(--signal); --tone-ink: var(--signal-ink); }
+
+/* A bullet that carries its own status icon, used for findings and next steps.
+   Padding-left rather than a list marker so the icon and text align optically. */
+.finding { display: flex; align-items: flex-start; gap: var(--s3); font-size: var(--fs-small); line-height: 1.6; }
+.finding__icon { flex: none; margin-top: 2px; color: var(--tone-ink, var(--ink-3)); }
+.finding--ok { --tone-ink: var(--ok-ink); }
+.finding--warn { --tone-ink: var(--warn-ink); }
+.finding--crit { --tone-ink: var(--crit-ink); }
+.finding--info { --tone-ink: var(--data-ink); }
+
+/* Numbered step, for "what happens next". */
+.step-n {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  background: var(--ink);
+  color: var(--on-ink);
+  border-radius: var(--radius-sm);
+}
+
+/* ==========================================================================
+   Reveal — the full-width toggle that opens the detailed clinical report
+   ========================================================================== */
+.reveal {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  width: 100%;
+  text-align: left;
+  padding: var(--s4) var(--s5);
+  background: var(--paper-sunken);
+  color: var(--ink);
+  border: var(--hairline) dashed var(--ink);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+/* Lightens on hover rather than darkening: --paper-deep is too dark a ground for
+   the muted caption inside to hold 4.5:1. */
+.reveal:hover { background: var(--paper-raised); }
+.reveal__chev {
+  flex: none;
+  transition: transform 0.16s ease;
+  color: var(--signal-ink);
+}
+.reveal[aria-expanded="true"] .reveal__chev { transform: rotate(90deg); }
+.reveal[aria-expanded="true"] { border-style: solid; }
+@media (prefers-reduced-motion: reduce) { .reveal__chev { transition: none; } }
+
+/* ==========================================================================
+   Support rail — the context column beside the counselling conversation
+   ==========================================================================
+   Three jobs, visually separated: say what the assistant is, offer topics that
+   start a conversation, and keep the crisis numbers reachable at all times. The
+   crisis block is deliberately the heaviest element on the column — it is the
+   one thing on the page that must never be scrolled past unnoticed. */
+.topic {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  text-align: left;
+  padding: var(--s3);
+  background: var(--paper-raised);
+  border: var(--hairline) solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.09s ease, box-shadow 0.09s ease;
+}
+.topic:hover { border-color: var(--ink); transform: translate(-1px, -1px); box-shadow: var(--shadow-sm); }
+.topic__title { display: block; font-size: var(--fs-tiny); font-weight: 700; line-height: 1.3; }
+.topic__sub {
+  display: block;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.topic__go { flex: none; color: var(--ink-4); }
+.topic:hover .topic__go { color: var(--signal-ink); }
+
+.crisis-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: var(--hairline) solid var(--line-faint);
+}
+.crisis-line:last-child { border-bottom: none; }
+.crisis-line__name { font-size: var(--fs-tiny); font-weight: 650; line-height: 1.3; }
+.crisis-line__region { display: block; font-size: var(--fs-micro); color: var(--ink-3); }
+.crisis-line__num {
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  color: var(--crit-ink);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.crisis-line__num:hover { text-decoration: underline; }
 
 /* ==========================================================================
    Onboarding tour
@@ -866,7 +1079,7 @@ code, kbd, .mono {
 }
 .toast {
   background: var(--ink);
-  color: var(--paper-raised);
+  color: var(--on-ink);
   border: var(--hairline) solid var(--ink);
   border-left: 6px solid var(--signal);
   border-radius: var(--radius-sm);
@@ -877,8 +1090,49 @@ code, kbd, .mono {
 .toast--crit { border-left-color: var(--crit); }
 .toast--ok { border-left-color: var(--ok); }
 
-/* Print */
+/* Print.
+
+   Paper is white whatever the screen theme is, so the dark palette has to be
+   unwound before anything is laid out — otherwise printing from dark mode puts
+   bone-coloured headings and rules onto white paper and the report comes out
+   almost blank. Re-declaring the light tokens at `@media print` scope is the
+   whole fix; every rule below then inherits correct values. */
 @media print {
+  :root, :root[data-theme="dark"], :root[data-theme="light"] {
+    --paper: #fff;
+    --paper-raised: #fff;
+    --paper-sunken: #f4f4f4;
+    --paper-deep: #ebebeb;
+    --ink: #000;
+    --ink-2: #222;
+    --ink-3: #444;
+    --ink-4: #666;
+    --line: #000;
+    --line-strong: #000;
+    --line-faint: rgba(0, 0, 0, 0.25);
+    --on-ink: #fff;
+    --on-ink-2: rgba(255, 255, 255, 0.8);
+    --on-ink-3: rgba(255, 255, 255, 0.65);
+    --on-ink-line: rgba(255, 255, 255, 0.3);
+    --on-signal: #fff;
+    --on-signal-2: rgba(255, 255, 255, 0.85);
+    --on-data: #fff;
+    --on-ok: #fff;
+    --on-warn: #000;
+    --on-crit: #fff;
+    --on-info: #fff;
+    --signal: #d8410f;
+    --data: #1f38cc;
+    --ok: #14663c;
+    --warn: #8a5a00;
+    --crit: #b01327;
+    --info: #1f38cc;
+    --grain-opacity: 0;
+    --shadow-sm: none;
+    --shadow: none;
+    --shadow-lg: none;
+  }
+
   body { background: #fff; color: #000; font-size: 10pt; }
   body::before, .rail, .topbar, .tour, .no-print { display: none !important; }
   .shell { display: block; }

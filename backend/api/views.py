@@ -380,6 +380,22 @@ def apply_submission(assessment: Assessment, data: dict[str, Any]) -> None:
         if raw is not None:
             assessment.sleep_screen_score = int(raw)
 
+    # Which indicated long forms were administered, and which were declined.
+    #
+    # This goes in `derived`, not in `escalated_instruments`: that column is
+    # recomputed by rescore() from the screener scores and means "indicated by
+    # the protocol", which is a different fact. The distinction matters clinically
+    # — a null gad7_score means two very different things depending on whether
+    # the GAD-2 screened negative or the patient declined five more questions —
+    # and only the second is an outstanding recommendation.
+    if "escalated_instruments" in data or "deferred_instruments" in data:
+        record = dict((assessment.derived or {}).get("stepped_protocol") or {})
+        if "escalated_instruments" in data:
+            record["completed"] = sorted(set(data["escalated_instruments"]))
+        if "deferred_instruments" in data:
+            record["deferred"] = sorted(set(data["deferred_instruments"]))
+        assessment.derived = {**(assessment.derived or {}), "stepped_protocol": record}
+
     if "vas" in data:
         for key, value in data["vas"].items():
             if key in {"vas_loudness", "vas_annoyance", "vas_awareness", "vas_sleep_interference"}:
@@ -1622,6 +1638,10 @@ def report_clinical(request):
             "stepped_screening": {
                 "escalations": result.get("escalations", []),
                 "protocol": STEPPED_PROTOCOL,
+                # What the patient actually did with the indicated long forms.
+                # A deferral is an outstanding recommendation, so it belongs in
+                # the report rather than only in the raw row.
+                "administration": (assessment.derived or {}).get("stepped_protocol", {}),
             },
             "composite_indices": {"tri": result["derived"].get("tri")},
             "predictions": {
@@ -1703,6 +1723,28 @@ def report_fhir(request):
     return Response(bundle)
 
 
+def _csv_response(buffer: io.StringIO, filename: str) -> HttpResponse:
+    """Return a CSV body as a download.
+
+    Two details that decide whether the file is actually usable:
+
+    * **A UTF-8 BOM.** Excel assumes the system codepage for a .csv without one,
+      which turns the Tamil, Hindi and Telugu free-text notes this app accepts
+      into mojibake. Every other reader tolerates the BOM.
+    * **An explicit charset**, so browsers and pandas do not have to guess.
+    """
+    response = HttpResponse(
+        "﻿" + buffer.getvalue(), content_type="text/csv; charset=utf-8"
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _csv_bool(value: bool | None) -> str:
+    """1 / 0 / empty — `True` and `False` are Python spellings, not data."""
+    return "" if value is None else ("1" if value else "0")
+
+
 @api_view(["GET"])
 def report_diary_csv(request):
     patient = resolve_patient(request)
@@ -1713,15 +1755,23 @@ def report_diary_csv(request):
          "therapy_minutes", "medication_taken", "caffeine_units", "alcohol_units",
          "noise_exposure_minutes", "pitch_shift", "triggers", "notes"]
     )
+    rows = 0
     for r in DiaryEntry.objects.filter(patient=patient).order_by("entry_date"):
         writer.writerow(
             [r.entry_date, r.ringing_intensity, r.annoyance, r.stress_level, r.mood, r.sleep_hours,
-             r.sleep_quality, r.therapy_minutes, r.medication_taken, r.caffeine_units, r.alcohol_units,
-             r.noise_exposure_minutes, r.pitch_shift, "|".join(map(str, r.triggers or [])),
-             (r.notes or "").replace("\n", " ")]
+             r.sleep_quality, r.therapy_minutes, _csv_bool(r.medication_taken), r.caffeine_units,
+             r.alcohol_units, r.noise_exposure_minutes, r.pitch_shift,
+             "|".join(map(str, r.triggers or [])),
+             (r.notes or "").replace("\r", " ").replace("\n", " ")]
         )
-    response = HttpResponse(buffer.getvalue(), content_type="text/csv")
-    response["Content-Disposition"] = f'attachment; filename="echosense-diary-{patient.mrn}.csv"'
+        rows += 1
+
+    audit(request, "report.diary_csv", "patient", patient.id, rows=rows)
+    # Date-stamped so a patient who exports monthly does not end up with five
+    # files called echosense-diary-ESA-2026-00001.csv in their downloads folder.
+    filename = f"echosense-diary-{patient.mrn}-{timezone.now():%Y-%m-%d}.csv"
+    response = _csv_response(buffer, filename)
+    response["X-Rows"] = str(rows)
     return response
 
 
@@ -1775,8 +1825,9 @@ def report_research_extract(request):
             rows += 1
 
     audit(request, "report.research_extract", patients=len(patients), rows=rows)
-    response = HttpResponse(buffer.getvalue(), content_type="text/csv")
-    response["Content-Disposition"] = 'attachment; filename="echosense-research-extract.csv"'
+    response = _csv_response(
+        buffer, f"echosense-research-extract-{timezone.now():%Y-%m-%d}.csv"
+    )
     response["X-Consented-Patients"] = str(len(patients))
     response["X-Rows"] = str(rows)
     return response

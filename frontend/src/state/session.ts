@@ -9,6 +9,37 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api, ApiError, onAuthFailure, setActingPatient, setToken, type PatientProfile, type Session } from "../api/client";
+import { engine, type Transducer } from "../audio/engine";
+
+/**
+ * Push a stored headphone calibration into the audio engine.
+ *
+ * The engine's calibration lives in memory only, so before this it was empty on
+ * every page except the one that had just performed the calibration. That is why
+ * the therapy player ignored the prescribed sensation level and fell back to a
+ * fixed conservative level: `engine.calibration.calibratedAt` was always null
+ * outside the assessment flow. Restoring it from the patient's saved device
+ * profile makes the prescribed dB SL actually reachable everywhere.
+ */
+export function applySavedCalibration(profile: PatientProfile | null): boolean {
+  const saved = profile?.saved_device_profile;
+  if (!saved) return false;
+  // `output_gain_db` is the digital dBFS the 1 kHz reference tone sat at when it
+  // was levelled — the same field name Assessment.reuseCalibration() reads.
+  const referenceDbfs = Number(saved.output_gain_db);
+  if (!Number.isFinite(referenceDbfs)) return false;
+
+  engine.setCalibration({
+    transducer: (saved.transducer as Transducer) ?? "unknown",
+    referenceDbfs,
+    referenceSplDb: Number(saved.reference_spl_db) || 65,
+    ambientNoiseDb: Number.isFinite(Number(saved.ambient_noise_db))
+      ? Number(saved.ambient_noise_db)
+      : null,
+    calibratedAt: String(saved.calibrated_at ?? new Date().toISOString()),
+  });
+  return true;
+}
 
 export type Theme = "light" | "dark" | "system";
 
@@ -100,6 +131,7 @@ export const useSession = create<SessionState>()(
         try {
           const profile = await api.patients.me();
           set({ profile });
+          applySavedCalibration(profile);
         } catch (error) {
           // A clinician with no acting patient legitimately has no profile.
           if (!(error instanceof ApiError && (error.status === 404 || error.status === 400))) throw error;
@@ -108,7 +140,10 @@ export const useSession = create<SessionState>()(
 
       actAsPatient(id, name) {
         setActingPatient(id);
-        set({ actingPatientId: id, actingPatientName: name ?? null });
+        set({ actingPatientId: id, actingPatientName: name ?? null, profile: null });
+        // Scoping to a patient changes whose profile — and whose headphone
+        // calibration — every subsequent screen should be using.
+        if (id !== null) void get().refreshProfile();
       },
 
       setTheme(theme) {
@@ -136,6 +171,11 @@ export const useSession = create<SessionState>()(
         if (actingPatientId !== null) setActingPatient(actingPatientId);
         applyTheme(theme);
         set({ booting: false });
+        // The profile is deliberately not persisted (it is clinical data and it
+        // goes stale), so it is re-fetched on every boot. Therapy levels depend
+        // on the calibration it carries, so this cannot wait for a screen that
+        // happens to need it.
+        if (session) void get().refreshProfile();
       },
     }),
     {

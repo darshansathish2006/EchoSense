@@ -196,12 +196,17 @@ PSQI_DISTURBANCE_KEYS = [
     "psqi5f", "psqi5g", "psqi5h", "psqi5i",
 ]
 
+# Note the absence of a "how many hours were you in bed?" item. The published
+# PSQI derives time in bed from the bedtime and rise-time answers it has already
+# collected, and asking for it a third time was redundant: three questions about
+# the same interval, one of which patients routinely answer inconsistently with
+# the other two. `_hours_in_bed()` computes it, and a stored value is still
+# honoured so historical assessments score identically.
 PSQI_ITEMS: list[dict[str, Any]] = [
     {"id": "psqi_bedtime", "kind": "time", "text": "What time have you usually gone to bed?"},
     {"id": "psqi_latency_min", "kind": "number", "unit": "minutes", "text": "How long has it taken you to fall asleep each night?"},
     {"id": "psqi_waketime", "kind": "time", "text": "What time have you usually got up in the morning?"},
     {"id": "psqi_sleep_hours", "kind": "number", "unit": "hours", "text": "How many hours of actual sleep did you get at night?"},
-    {"id": "psqi_hours_in_bed", "kind": "number", "unit": "hours", "text": "How many hours were you in bed?"},
     {"id": "psqi5a", "kind": "freq", "text": "Trouble sleeping because you cannot get to sleep within 30 minutes"},
     {"id": "psqi5b", "kind": "freq", "text": "Trouble sleeping because you wake in the middle of the night or early morning"},
     {"id": "psqi5c", "kind": "freq", "text": "Trouble sleeping because you have to get up to use the bathroom"},
@@ -242,6 +247,45 @@ def _band(value: float, cuts: Sequence[float]) -> int:
     return sum(1 for c in cuts if value > c)
 
 
+def _clock_hours(value: Any) -> float | None:
+    """Parse an "HH:MM" time-of-day answer into hours past midnight."""
+    if not isinstance(value, str) or ":" not in value:
+        return None
+    hours, _, minutes = value.partition(":")
+    try:
+        h, m = int(hours), int(minutes[:2])
+    except ValueError:
+        return None
+    if not (0 <= h < 24 and 0 <= m < 60):
+        return None
+    return h + m / 60
+
+
+def _hours_in_bed(raw: Mapping[str, Any]) -> float | None:
+    """Time in bed, from rise time minus bedtime.
+
+    Wrapping past midnight is the normal case, so a negative interval is a
+    same-clock-day crossing rather than bad data and gets 24 h added.
+    """
+    stored = raw.get("psqi_hours_in_bed")
+    if stored not in (None, ""):
+        try:
+            return float(stored)
+        except (TypeError, ValueError):
+            pass
+
+    bed = _clock_hours(raw.get("psqi_bedtime"))
+    wake = _clock_hours(raw.get("psqi_waketime"))
+    if bed is None or wake is None:
+        return None
+    hours = wake - bed
+    if hours <= 0:
+        hours += 24
+    # A reported interval outside 2-16 h is a data-entry error, not a sleep
+    # pattern; scoring efficiency off it would produce a nonsense component.
+    return hours if 2 <= hours <= 16 else None
+
+
 def score_psqi(raw: Mapping[str, Any] | None) -> ScoreResult:
     raw = raw or {}
 
@@ -255,7 +299,7 @@ def score_psqi(raw: Mapping[str, Any] | None) -> ScoreResult:
     freqs = _coerce_items(raw, PSQI_DISTURBANCE_KEYS + ["psqi6", "psqi7", "psqi8", "psqi9"])
     latency = num("psqi_latency_min")
     sleep_hours = num("psqi_sleep_hours")
-    in_bed = num("psqi_hours_in_bed")
+    in_bed = _hours_in_bed(raw)
 
     components: dict[str, int | None] = {}
 
@@ -607,6 +651,7 @@ STEPPED_PROTOCOL: dict[str, Any] = {
             "escalates_to": "gad7",
             "extra_items": 5,
             "basis": "Kroenke K, et al. Ann Intern Med. 2007;146(5):317-25.",
+            "optional": True,
         },
         {
             "screener": "phq2",
@@ -622,17 +667,23 @@ STEPPED_PROTOCOL: dict[str, Any] = {
             "escalates_to": "pss10",
             "extra_items": 6,
             "basis": "Cohen S, Williamson G. 1988 (PSS-4 short form).",
+            "optional": True,
         },
         {
             "screener": "sleep_screen",
             "cutoff": SLEEP_SCREEN_CUTOFF,
             "escalates_to": "psqi",
-            "extra_items": 18,
+            "extra_items": 17,
             "basis": "PSQI has no validated short form, so it is administered in full or not at all.",
+            "optional": True,
         },
     ],
     "note": "Short-form scores are never extrapolated to long-form scales. A patient who screens "
     "negative simply has no long-form score, and the models handle that natively.",
+    # A long form only ever adds the items its screener has not already asked, and
+    # the patient may defer it. A deferral is recorded on the assessment as a
+    # recommendation the clinician can act on, never silently dropped.
+    "deferrable": True,
 }
 
 
@@ -761,6 +812,9 @@ INSTRUMENT_REGISTRY: dict[str, dict[str, Any]] = {
         "items": PSS10_ITEMS,
         "options": PSS10_OPTIONS,
         "max_score": 40,
+        "escalation_only": True,
+        # Same again: the PSS-4 is items 2, 4, 5 and 10 of this scale.
+        "screener_key": "pss4",
     },
     "gad7": {
         "name": "Generalised Anxiety Disorder 7-item",
@@ -770,6 +824,10 @@ INSTRUMENT_REGISTRY: dict[str, dict[str, Any]] = {
         "options": FOUR_POINT_OPTIONS,
         "max_score": 21,
         "escalation_only": True,
+        # The GAD-2 *is* the first two GAD-7 items. Naming the screener here lets
+        # the client administer only the five it has not already asked instead of
+        # putting the same two questions to the patient twice in one sitting.
+        "screener_key": "gad2",
     },
     "gad2": {
         "name": "Generalised Anxiety Disorder 2-item screener",

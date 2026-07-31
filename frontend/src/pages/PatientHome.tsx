@@ -9,6 +9,7 @@
  * dashboard nobody opens twice.
  */
 
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
@@ -39,6 +40,21 @@ import {
 export default function PatientHome() {
   const session = useSession((s) => s.session);
   const actingName = useSession((s) => s.actingPatientName);
+  const toast = useSession((s) => s.toast);
+  const [exporting, setExporting] = useState(false);
+
+  /** Token-authenticated, so it cannot be a plain link — see Diary.exportCsv. */
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const filename = await api.reports.downloadDiaryCsv();
+      toast(`Downloaded ${filename}`, "ok");
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : "Could not export your diary.", "crit");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const profile = useAsync(() => api.patients.me(), []);
   const latest = useAsync(async () => {
@@ -85,13 +101,13 @@ export default function PatientHome() {
             <path
               d="M0 100 Q 60 30 120 100 T 240 100 T 360 100 T 480 100 T 600 100 T 720 100 T 840 100"
               fill="none"
-              stroke="#fff"
+              stroke="currentColor"
               strokeWidth="2"
             />
             <path
               d="M0 130 Q 40 90 80 130 T 160 130 T 240 130 T 320 130 T 400 130 T 480 130 T 560 130 T 640 130 T 720 130 T 800 130"
               fill="none"
-              stroke="#fff"
+              stroke="currentColor"
               strokeWidth="1.5"
             />
           </svg>
@@ -406,10 +422,15 @@ export default function PatientHome() {
           <Link className="btn btn--sm btn--ghost" to="/results">
             Full report
           </Link>
-          <a className="btn btn--sm btn--ghost" href={api.reports.diaryCsvUrl()}>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={exportCsv}
+            disabled={exporting}
+          >
             <IconDownload size={15} />
-            CSV
-          </a>
+            {exporting ? "Preparing…" : "CSV"}
+          </button>
         </div>
       </div>
     </div>

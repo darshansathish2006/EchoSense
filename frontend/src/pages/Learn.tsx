@@ -151,7 +151,7 @@ export default function Learn() {
               }}
             >
               <span className="label">Selected</span>
-              <span className="mono" style={{ fontSize: "var(--fs-small)", fontWeight: 600, color: "var(--signal)" }}>
+              <span className="mono" style={{ fontSize: "var(--fs-small)", fontWeight: 600, color: "var(--signal-ink)" }}>
                 {picked ?? "— click a structure —"}
               </span>
             </div>

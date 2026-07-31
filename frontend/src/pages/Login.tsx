@@ -191,7 +191,7 @@ export default function Login() {
                 </Field>
 
                 {error && (
-                  <p className="meta" style={{ color: "var(--crit)" }}>
+                  <p className="meta" style={{ color: "var(--crit-ink)" }}>
                     {error}
                   </p>
                 )}
