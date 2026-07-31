@@ -1,0 +1,848 @@
+"""Validated instrument item banks and scoring algorithms.
+
+Every scoring function here follows the published algorithm for its instrument so
+that scores are comparable with the literature and with paper administration:
+
+* **THI**  - Tinnitus Handicap Inventory (Newman, Jacobson & Spitzer, 1996).
+             25 items, Yes=4 / Sometimes=2 / No=0, total 0-100, 5 severity grades,
+             three subscales (functional 12, emotional 8, catastrophic 5).
+* **PSQI** - Pittsburgh Sleep Quality Index (Buysse et al., 1989). Seven component
+             scores of 0-3 summed to a global 0-21; >5 indicates poor sleep.
+* **PSS-10** - Perceived Stress Scale (Cohen & Williamson, 1988). Items 4,5,7,8
+             reverse scored, total 0-40.
+* **GAD-7** - Generalised Anxiety Disorder 7 (Spitzer et al., 2006). 0-21.
+* **PHQ-2** - Depression screen (Kroenke et al., 2003). Positive at >=3.
+* **TFI-SF** - Short screening subset used for the daily check-in trend line.
+
+Scoring is deliberately tolerant of partial completion: `answered`/`expected`
+counts are returned so the UI and the ML layer can distinguish "score 0" from
+"not administered", and prorating is applied only when >=80% of items are present.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from typing import Any, Iterable, Mapping, Sequence
+
+# --------------------------------------------------------------------------- #
+# Result container
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(slots=True)
+class ScoreResult:
+    instrument: str
+    score: int | None
+    max_score: int
+    grade: str | None
+    interpretation: str
+    answered: int
+    expected: int
+    subscales: dict[str, Any] = field(default_factory=dict)
+    prorated: bool = False
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        return self.answered == self.expected
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["complete"] = self.complete
+        return d
+
+
+def _coerce_items(raw: Mapping[str, Any] | None, keys: Iterable[str]) -> dict[str, int]:
+    """Pull integer answers for `keys` out of a loosely-typed payload."""
+    out: dict[str, int] = {}
+    if not raw:
+        return out
+    for k in keys:
+        v = raw.get(k, raw.get(str(k)))
+        if v is None or v == "":
+            continue
+        try:
+            out[k] = int(round(float(v)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _prorate(subtotal: int, answered: int, expected: int) -> tuple[int | None, bool]:
+    """Return (score, was_prorated). Requires >=80% completion to prorate."""
+    if answered == 0:
+        return None, False
+    if answered == expected:
+        return subtotal, False
+    if answered / expected >= 0.8:
+        return int(round(subtotal * expected / answered)), True
+    return None, False
+
+
+# --------------------------------------------------------------------------- #
+# THI - Tinnitus Handicap Inventory
+# --------------------------------------------------------------------------- #
+THI_ITEMS: list[dict[str, Any]] = [
+    {"id": "thi1", "n": 1, "sub": "functional", "text": "Because of your tinnitus, is it difficult for you to concentrate?"},
+    {"id": "thi2", "n": 2, "sub": "functional", "text": "Does the loudness of your tinnitus make it difficult for you to hear people?"},
+    {"id": "thi3", "n": 3, "sub": "emotional", "text": "Does your tinnitus make you angry?"},
+    {"id": "thi4", "n": 4, "sub": "functional", "text": "Does your tinnitus make you feel confused?"},
+    {"id": "thi5", "n": 5, "sub": "catastrophic", "text": "Because of your tinnitus, do you feel desperate?"},
+    {"id": "thi6", "n": 6, "sub": "emotional", "text": "Do you complain a great deal about your tinnitus?"},
+    {"id": "thi7", "n": 7, "sub": "functional", "text": "Because of your tinnitus, do you have trouble falling asleep at night?"},
+    {"id": "thi8", "n": 8, "sub": "catastrophic", "text": "Do you feel as though you cannot escape your tinnitus?"},
+    {"id": "thi9", "n": 9, "sub": "functional", "text": "Does your tinnitus interfere with your ability to enjoy social activities?"},
+    {"id": "thi10", "n": 10, "sub": "emotional", "text": "Because of your tinnitus, do you feel frustrated?"},
+    {"id": "thi11", "n": 11, "sub": "catastrophic", "text": "Because of your tinnitus, do you feel that you have a terrible disease?"},
+    {"id": "thi12", "n": 12, "sub": "functional", "text": "Does your tinnitus make it difficult for you to enjoy life?"},
+    {"id": "thi13", "n": 13, "sub": "functional", "text": "Does your tinnitus interfere with your job or household responsibilities?"},
+    {"id": "thi14", "n": 14, "sub": "functional", "text": "Because of your tinnitus, do you find that you are often irritable?"},
+    {"id": "thi15", "n": 15, "sub": "functional", "text": "Because of your tinnitus, is it difficult for you to read?"},
+    {"id": "thi16", "n": 16, "sub": "emotional", "text": "Does your tinnitus make you upset?"},
+    {"id": "thi17", "n": 17, "sub": "emotional", "text": "Do you feel that your tinnitus has placed stress on your relationships?"},
+    {"id": "thi18", "n": 18, "sub": "functional", "text": "Do you find it difficult to focus your attention away from your tinnitus?"},
+    {"id": "thi19", "n": 19, "sub": "catastrophic", "text": "Do you feel that you have no control over your tinnitus?"},
+    {"id": "thi20", "n": 20, "sub": "functional", "text": "Because of your tinnitus, do you often feel tired?"},
+    {"id": "thi21", "n": 21, "sub": "emotional", "text": "Because of your tinnitus, do you feel depressed?"},
+    {"id": "thi22", "n": 22, "sub": "emotional", "text": "Does your tinnitus make you feel anxious?"},
+    {"id": "thi23", "n": 23, "sub": "catastrophic", "text": "Do you feel that you can no longer cope with your tinnitus?"},
+    {"id": "thi24", "n": 24, "sub": "functional", "text": "Does your tinnitus get worse when you are under stress?"},
+    {"id": "thi25", "n": 25, "sub": "emotional", "text": "Does your tinnitus make you feel insecure?"},
+]
+
+THI_OPTIONS = [
+    {"label": "No", "value": 0},
+    {"label": "Sometimes", "value": 2},
+    {"label": "Yes", "value": 4},
+]
+
+# (lower, upper, grade, label) - Newman/McCombe grading bands
+THI_BANDS: list[tuple[int, int, int, str]] = [
+    (0, 16, 1, "Slight"),
+    (17, 36, 2, "Mild"),
+    (37, 56, 3, "Moderate"),
+    (57, 76, 4, "Severe"),
+    (77, 100, 5, "Catastrophic"),
+]
+
+THI_GRADE_DETAIL = {
+    1: "Only heard in quiet environments; very easily masked. No interference with sleep or daily activity.",
+    2: "Easily masked by environmental sound and forgotten during activities. May occasionally interfere with sleep.",
+    3: "Noticed in the presence of background noise, although daily activities can still be performed.",
+    4: "Almost always heard, rarely masked, leads to disturbed sleep and interference with daily activity.",
+    5: "Always heard, sleep badly disturbed, difficulty with any activity. Escalate for urgent multidisciplinary care.",
+}
+
+# Minimum clinically important difference for THI (Zeman et al.) - used for
+# progress interpretation and to decide whether a change is real or noise.
+THI_MCID = 7
+
+
+def score_thi(raw: Mapping[str, Any] | None) -> ScoreResult:
+    keys = [i["id"] for i in THI_ITEMS]
+    items = _coerce_items(raw, keys)
+    # Snap to the legal 0/2/4 response set.
+    for k, v in list(items.items()):
+        items[k] = min(THI_OPTIONS, key=lambda o: abs(o["value"] - v))["value"]
+
+    subtotal = sum(items.values())
+    score, prorated = _prorate(subtotal, len(items), len(keys))
+
+    subs: dict[str, Any] = {}
+    for name, maximum in (("functional", 48), ("emotional", 32), ("catastrophic", 20)):
+        ids = [i["id"] for i in THI_ITEMS if i["sub"] == name]
+        got = {k: v for k, v in items.items() if k in ids}
+        subs[name] = {
+            "score": sum(got.values()) if got else None,
+            "max": maximum,
+            "answered": len(got),
+            "expected": len(ids),
+            "percent": round(100 * sum(got.values()) / maximum, 1) if got else None,
+        }
+
+    grade_num, grade_label, detail = None, None, ""
+    if score is not None:
+        for lo, hi, g, label in THI_BANDS:
+            if lo <= score <= hi:
+                grade_num, grade_label, detail = g, label, THI_GRADE_DETAIL[g]
+                break
+
+    flags: list[str] = []
+    # Items 5, 8, 19, 23 are the hopelessness/no-control cluster - a maximal
+    # response here warrants a psychological pathway even at a modest total.
+    despair = [items.get(k) for k in ("thi5", "thi8", "thi19", "thi23")]
+    if any(v == 4 for v in despair if v is not None):
+        flags.append("catastrophic_ideation_item")
+
+    return ScoreResult(
+        instrument="THI",
+        score=score,
+        max_score=100,
+        grade=f"Grade {grade_num} - {grade_label}" if grade_num else None,
+        interpretation=detail,
+        answered=len(items),
+        expected=len(keys),
+        subscales={**subs, "grade_number": grade_num, "mcid": THI_MCID},
+        prorated=prorated,
+        flags=flags,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# PSQI - Pittsburgh Sleep Quality Index
+# --------------------------------------------------------------------------- #
+PSQI_DISTURBANCE_KEYS = [
+    "psqi5a", "psqi5b", "psqi5c", "psqi5d", "psqi5e",
+    "psqi5f", "psqi5g", "psqi5h", "psqi5i",
+]
+
+PSQI_ITEMS: list[dict[str, Any]] = [
+    {"id": "psqi_bedtime", "kind": "time", "text": "What time have you usually gone to bed?"},
+    {"id": "psqi_latency_min", "kind": "number", "unit": "minutes", "text": "How long has it taken you to fall asleep each night?"},
+    {"id": "psqi_waketime", "kind": "time", "text": "What time have you usually got up in the morning?"},
+    {"id": "psqi_sleep_hours", "kind": "number", "unit": "hours", "text": "How many hours of actual sleep did you get at night?"},
+    {"id": "psqi_hours_in_bed", "kind": "number", "unit": "hours", "text": "How many hours were you in bed?"},
+    {"id": "psqi5a", "kind": "freq", "text": "Trouble sleeping because you cannot get to sleep within 30 minutes"},
+    {"id": "psqi5b", "kind": "freq", "text": "Trouble sleeping because you wake in the middle of the night or early morning"},
+    {"id": "psqi5c", "kind": "freq", "text": "Trouble sleeping because you have to get up to use the bathroom"},
+    {"id": "psqi5d", "kind": "freq", "text": "Trouble sleeping because you cannot breathe comfortably"},
+    {"id": "psqi5e", "kind": "freq", "text": "Trouble sleeping because you cough or snore loudly"},
+    {"id": "psqi5f", "kind": "freq", "text": "Trouble sleeping because you feel too cold"},
+    {"id": "psqi5g", "kind": "freq", "text": "Trouble sleeping because you feel too hot"},
+    {"id": "psqi5h", "kind": "freq", "text": "Trouble sleeping because you had bad dreams"},
+    {"id": "psqi5i", "kind": "freq", "text": "Trouble sleeping because your tinnitus was intrusive"},
+    {"id": "psqi6", "kind": "quality", "text": "How would you rate your sleep quality overall?"},
+    {"id": "psqi7", "kind": "freq", "text": "How often have you taken medicine to help you sleep?"},
+    {"id": "psqi8", "kind": "freq", "text": "How often have you had trouble staying awake while driving, eating or socialising?"},
+    {"id": "psqi9", "kind": "problem", "text": "How much of a problem has it been to keep up enough enthusiasm to get things done?"},
+]
+
+PSQI_FREQ_OPTIONS = [
+    {"label": "Not during the past month", "value": 0},
+    {"label": "Less than once a week", "value": 1},
+    {"label": "Once or twice a week", "value": 2},
+    {"label": "Three or more times a week", "value": 3},
+]
+PSQI_QUALITY_OPTIONS = [
+    {"label": "Very good", "value": 0},
+    {"label": "Fairly good", "value": 1},
+    {"label": "Fairly bad", "value": 2},
+    {"label": "Very bad", "value": 3},
+]
+PSQI_PROBLEM_OPTIONS = [
+    {"label": "No problem at all", "value": 0},
+    {"label": "Only a very slight problem", "value": 1},
+    {"label": "Somewhat of a problem", "value": 2},
+    {"label": "A very big problem", "value": 3},
+]
+
+
+def _band(value: float, cuts: Sequence[float]) -> int:
+    """Return the number of cut-points `value` exceeds (0..len(cuts))."""
+    return sum(1 for c in cuts if value > c)
+
+
+def score_psqi(raw: Mapping[str, Any] | None) -> ScoreResult:
+    raw = raw or {}
+
+    def num(key: str) -> float | None:
+        v = raw.get(key)
+        try:
+            return float(v)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+
+    freqs = _coerce_items(raw, PSQI_DISTURBANCE_KEYS + ["psqi6", "psqi7", "psqi8", "psqi9"])
+    latency = num("psqi_latency_min")
+    sleep_hours = num("psqi_sleep_hours")
+    in_bed = num("psqi_hours_in_bed")
+
+    components: dict[str, int | None] = {}
+
+    # C1 subjective sleep quality
+    components["c1_subjective_quality"] = freqs.get("psqi6")
+
+    # C2 sleep latency: minutes band (0-15/16-30/31-60/>60) + item 5a, rescaled
+    if latency is not None and "psqi5a" in freqs:
+        c2_raw = _band(latency, [15, 30, 60]) + freqs["psqi5a"]
+        components["c2_latency"] = _band(c2_raw, [0, 2, 4])
+    else:
+        components["c2_latency"] = None
+
+    # C3 sleep duration: >7 = 0, 6-7 = 1, 5-6 = 2, <5 = 3
+    if sleep_hours is not None:
+        components["c3_duration"] = (
+            0 if sleep_hours > 7 else 1 if sleep_hours >= 6 else 2 if sleep_hours >= 5 else 3
+        )
+    else:
+        components["c3_duration"] = None
+
+    # C4 habitual sleep efficiency = hours asleep / hours in bed
+    if sleep_hours is not None and in_bed and in_bed > 0:
+        eff = 100 * sleep_hours / in_bed
+        components["c4_efficiency"] = (
+            0 if eff >= 85 else 1 if eff >= 75 else 2 if eff >= 65 else 3
+        )
+    else:
+        components["c4_efficiency"] = None
+
+    # C5 sleep disturbances: mean-preserving sum of 5b..5i banded
+    dist_keys = [k for k in PSQI_DISTURBANCE_KEYS if k != "psqi5a"]
+    dist = [freqs[k] for k in dist_keys if k in freqs]
+    if len(dist) >= len(dist_keys) - 2:  # tolerate two omissions
+        total = sum(dist)
+        if len(dist) < len(dist_keys):
+            total = int(round(total * len(dist_keys) / len(dist)))
+        components["c5_disturbance"] = _band(total, [0, 9, 18])
+    else:
+        components["c5_disturbance"] = None
+
+    # C6 use of sleeping medication
+    components["c6_medication"] = freqs.get("psqi7")
+
+    # C7 daytime dysfunction: item 8 + item 9 banded
+    if "psqi8" in freqs and "psqi9" in freqs:
+        components["c7_daytime_dysfunction"] = _band(freqs["psqi8"] + freqs["psqi9"], [0, 2, 4])
+    else:
+        components["c7_daytime_dysfunction"] = None
+
+    present = {k: v for k, v in components.items() if v is not None}
+    score, prorated = _prorate(sum(present.values()), len(present), 7)
+
+    grade = interp = None
+    if score is not None:
+        if score <= 5:
+            grade, interp = "Good sleeper", "Global PSQI <=5 - sleep quality within normal limits."
+        elif score <= 10:
+            grade, interp = (
+                "Poor sleeper",
+                "Global PSQI 6-10 - clinically meaningful sleep disruption. Sleep hygiene and bedside sound enrichment indicated.",
+            )
+        else:
+            grade, interp = (
+                "Severely disrupted",
+                "Global PSQI >10 - severe sleep disruption. Consider CBT-I referral alongside tinnitus management.",
+            )
+
+    flags: list[str] = []
+    if freqs.get("psqi5i", 0) >= 2:
+        flags.append("tinnitus_specific_sleep_onset_problem")
+    if freqs.get("psqi7", 0) >= 2:
+        flags.append("regular_hypnotic_use")
+
+    return ScoreResult(
+        instrument="PSQI",
+        score=score,
+        max_score=21,
+        grade=grade,
+        interpretation=interp or "",
+        answered=len(present),
+        expected=7,
+        subscales={"components": components},
+        prorated=prorated,
+        flags=flags,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# PSS-10 - Perceived Stress Scale
+# --------------------------------------------------------------------------- #
+PSS10_ITEMS = [
+    {"id": "pss1", "reverse": False, "text": "In the last month, how often have you been upset because of something that happened unexpectedly?"},
+    {"id": "pss2", "reverse": False, "text": "How often have you felt that you were unable to control the important things in your life?"},
+    {"id": "pss3", "reverse": False, "text": "How often have you felt nervous and stressed?"},
+    {"id": "pss4", "reverse": True, "text": "How often have you felt confident about your ability to handle your personal problems?"},
+    {"id": "pss5", "reverse": True, "text": "How often have you felt that things were going your way?"},
+    {"id": "pss6", "reverse": False, "text": "How often have you found that you could not cope with all the things you had to do?"},
+    {"id": "pss7", "reverse": True, "text": "How often have you been able to control irritations in your life?"},
+    {"id": "pss8", "reverse": True, "text": "How often have you felt that you were on top of things?"},
+    {"id": "pss9", "reverse": False, "text": "How often have you been angered because of things that were outside of your control?"},
+    {"id": "pss10", "reverse": False, "text": "How often have you felt difficulties were piling up so high that you could not overcome them?"},
+]
+
+PSS10_OPTIONS = [
+    {"label": "Never", "value": 0},
+    {"label": "Almost never", "value": 1},
+    {"label": "Sometimes", "value": 2},
+    {"label": "Fairly often", "value": 3},
+    {"label": "Very often", "value": 4},
+]
+
+
+def score_pss10(raw: Mapping[str, Any] | None) -> ScoreResult:
+    keys = [i["id"] for i in PSS10_ITEMS]
+    items = _coerce_items(raw, keys)
+    reverse = {i["id"] for i in PSS10_ITEMS if i["reverse"]}
+    subtotal = sum(
+        (4 - min(4, max(0, v))) if k in reverse else min(4, max(0, v)) for k, v in items.items()
+    )
+    score, prorated = _prorate(subtotal, len(items), len(keys))
+
+    grade = interp = None
+    if score is not None:
+        if score <= 13:
+            grade, interp = "Low stress", "PSS-10 0-13 - low perceived stress."
+        elif score <= 26:
+            grade, interp = (
+                "Moderate stress",
+                "PSS-10 14-26 - moderate perceived stress; a strong amplifier of tinnitus annoyance. Relaxation and stress-reduction blocks prioritised.",
+            )
+        else:
+            grade, interp = (
+                "High stress",
+                "PSS-10 27-40 - high perceived stress. Stress is likely the dominant driver of distress; psychological pathway recommended before escalating acoustic dose.",
+            )
+
+    return ScoreResult(
+        instrument="PSS-10",
+        score=score,
+        max_score=40,
+        grade=grade,
+        interpretation=interp or "",
+        answered=len(items),
+        expected=len(keys),
+        prorated=prorated,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# GAD-7 / PHQ-2
+# --------------------------------------------------------------------------- #
+GAD7_ITEMS = [
+    {"id": "gad1", "text": "Feeling nervous, anxious or on edge"},
+    {"id": "gad2", "text": "Not being able to stop or control worrying"},
+    {"id": "gad3", "text": "Worrying too much about different things"},
+    {"id": "gad4", "text": "Trouble relaxing"},
+    {"id": "gad5", "text": "Being so restless that it is hard to sit still"},
+    {"id": "gad6", "text": "Becoming easily annoyed or irritable"},
+    {"id": "gad7", "text": "Feeling afraid as if something awful might happen"},
+]
+
+PHQ2_ITEMS = [
+    {"id": "phq1", "text": "Little interest or pleasure in doing things"},
+    {"id": "phq2", "text": "Feeling down, depressed or hopeless"},
+]
+
+FOUR_POINT_OPTIONS = [
+    {"label": "Not at all", "value": 0},
+    {"label": "Several days", "value": 1},
+    {"label": "More than half the days", "value": 2},
+    {"label": "Nearly every day", "value": 3},
+]
+
+
+def score_gad7(raw: Mapping[str, Any] | None) -> ScoreResult:
+    keys = [i["id"] for i in GAD7_ITEMS]
+    items = _coerce_items(raw, keys)
+    subtotal = sum(min(3, max(0, v)) for v in items.values())
+    score, prorated = _prorate(subtotal, len(items), len(keys))
+
+    grade = interp = None
+    if score is not None:
+        if score <= 4:
+            grade, interp = "Minimal", "GAD-7 0-4 - minimal anxiety symptoms."
+        elif score <= 9:
+            grade, interp = "Mild", "GAD-7 5-9 - mild anxiety. Monitor; psychoeducation and relaxation."
+        elif score <= 14:
+            grade, interp = (
+                "Moderate",
+                "GAD-7 10-14 - moderate anxiety, above the usual referral threshold. CBT-informed support indicated.",
+            )
+        else:
+            grade, interp = (
+                "Severe",
+                "GAD-7 >=15 - severe anxiety. Recommend referral to mental-health services in parallel with audiological care.",
+            )
+
+    flags = ["anxiety_referral_threshold"] if (score or 0) >= 10 else []
+    return ScoreResult(
+        instrument="GAD-7",
+        score=score,
+        max_score=21,
+        grade=grade,
+        interpretation=interp or "",
+        answered=len(items),
+        expected=len(keys),
+        prorated=prorated,
+        flags=flags,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Stepped screening short forms
+# --------------------------------------------------------------------------- #
+# A first assessment that asks 65 questions gets abandoned, and an abandoned
+# assessment has no clinical value at all. Stepped screening is the established
+# answer: administer a validated ultra-short screener to everyone, and only
+# administer the full instrument to those who screen positive.
+#
+# This is not a shortcut invented for convenience — it is how these instruments
+# are designed to be used:
+#
+# * **GAD-2** is the first two items of the GAD-7, validated as a standalone
+#   screener by Kroenke et al. (2007). A score of >=3 is the referral cut-point at
+#   which the full GAD-7 is indicated.
+# * **PHQ-2** is already a screener by construction; >=3 indicates administering
+#   the PHQ-9.
+# * **PSS-4** is Cohen's validated four-item form of the PSS-10 (items 2, 4, 5
+#   and 10, with 4 and 5 reverse scored).
+# * **Sleep** uses a single tinnitus-specific sleep-interference item, escalating
+#   to the full PSQI when positive. The PSQI has no validated short form, so no
+#   abbreviated version of it is invented here — it is either administered in full
+#   or not at all.
+#
+# Nothing is ever extrapolated from a short form to a long-form score. If only the
+# GAD-2 was administered, `gad7_score` stays null and the GAD-2 score is reported
+# in its own right. The predictive models take the short-form scores as their own
+# features and handle the absent long forms natively.
+
+GAD2_ITEM_IDS = ["gad1", "gad2"]
+GAD2_CUTOFF = 3
+
+PSS4_ITEM_IDS = ["pss2", "pss4", "pss5", "pss10"]
+PSS4_REVERSE = {"pss4", "pss5"}
+PSS4_CUTOFF = 6
+
+SLEEP_SCREEN_ITEMS = [
+    {
+        "id": "sleep_screen",
+        "text": "In the past month, how often has your tinnitus stopped you falling asleep, or woken you up?",
+    }
+]
+SLEEP_SCREEN_CUTOFF = 2
+
+
+def score_gad2(raw: Mapping[str, Any] | None) -> ScoreResult:
+    """GAD-2 — the first two GAD-7 items, used as the anxiety gate."""
+    items = _coerce_items(raw, GAD2_ITEM_IDS)
+    score = sum(min(3, max(0, v)) for v in items.values()) if items else None
+    positive = score is not None and score >= GAD2_CUTOFF
+    return ScoreResult(
+        instrument="GAD-2",
+        score=score,
+        max_score=6,
+        grade="Positive screen" if positive else ("Negative screen" if score is not None else None),
+        interpretation=(
+            f"GAD-2 >={GAD2_CUTOFF} — administer the full GAD-7 to grade severity."
+            if positive
+            else "GAD-2 below the cut-point; the full GAD-7 is not indicated."
+        )
+        if score is not None
+        else "",
+        answered=len(items),
+        expected=len(GAD2_ITEM_IDS),
+        flags=["escalate_gad7"] if positive else [],
+    )
+
+
+def score_pss4(raw: Mapping[str, Any] | None) -> ScoreResult:
+    """PSS-4 — Cohen's four-item Perceived Stress Scale."""
+    items = _coerce_items(raw, PSS4_ITEM_IDS)
+    subtotal = sum(
+        (4 - min(4, max(0, v))) if k in PSS4_REVERSE else min(4, max(0, v)) for k, v in items.items()
+    )
+    score, prorated = _prorate(subtotal, len(items), len(PSS4_ITEM_IDS))
+    positive = score is not None and score >= PSS4_CUTOFF
+
+    grade = interp = None
+    if score is not None:
+        if score < PSS4_CUTOFF:
+            grade, interp = "Low stress", "PSS-4 below the cut-point; the full PSS-10 is not indicated."
+        elif score <= 9:
+            grade, interp = (
+                "Moderate stress",
+                f"PSS-4 {score}/16 — administer the full PSS-10. Stress is a strong amplifier of tinnitus annoyance.",
+            )
+        else:
+            grade, interp = (
+                "High stress",
+                f"PSS-4 {score}/16 — administer the full PSS-10 and prioritise the psychological pathway.",
+            )
+
+    return ScoreResult(
+        instrument="PSS-4",
+        score=score,
+        max_score=16,
+        grade=grade,
+        interpretation=interp or "",
+        answered=len(items),
+        expected=len(PSS4_ITEM_IDS),
+        prorated=prorated,
+        flags=["escalate_pss10"] if positive else [],
+    )
+
+
+def score_sleep_screen(raw: Mapping[str, Any] | None) -> ScoreResult:
+    """Single tinnitus-specific sleep item — the gate for the full PSQI."""
+    items = _coerce_items(raw, ["sleep_screen"])
+    score = min(3, max(0, next(iter(items.values())))) if items else None
+    positive = score is not None and score >= SLEEP_SCREEN_CUTOFF
+    return ScoreResult(
+        instrument="Sleep screen",
+        score=score,
+        max_score=3,
+        grade="Positive screen" if positive else ("Negative screen" if score is not None else None),
+        interpretation=(
+            "Tinnitus is disrupting sleep at least once or twice a week — administer the full PSQI. "
+            "Sleep is usually the highest-yield target in tinnitus management."
+            if positive
+            else "Tinnitus-related sleep disruption below the cut-point; the full PSQI is not indicated."
+        )
+        if score is not None
+        else "",
+        answered=len(items),
+        expected=1,
+        flags=["escalate_psqi"] if positive else [],
+    )
+
+
+# The core battery every patient completes, and what each screener escalates to.
+STEPPED_PROTOCOL: dict[str, Any] = {
+    "core": ["thi", "vas", "gad2", "phq2", "pss4", "sleep_screen"],
+    "core_item_count": 25 + 4 + 2 + 2 + 4 + 1,
+    "escalations": [
+        {
+            "screener": "gad2",
+            "cutoff": GAD2_CUTOFF,
+            "escalates_to": "gad7",
+            "extra_items": 5,
+            "basis": "Kroenke K, et al. Ann Intern Med. 2007;146(5):317-25.",
+        },
+        {
+            "screener": "phq2",
+            "cutoff": 3,
+            "escalates_to": "phq9_referral",
+            "extra_items": 0,
+            "basis": "Kroenke K, Spitzer RL, Williams JB. Med Care. 2003;41(11):1284-92. "
+            "PHQ-9 administration is a clinician action, not a self-serve step.",
+        },
+        {
+            "screener": "pss4",
+            "cutoff": PSS4_CUTOFF,
+            "escalates_to": "pss10",
+            "extra_items": 6,
+            "basis": "Cohen S, Williamson G. 1988 (PSS-4 short form).",
+        },
+        {
+            "screener": "sleep_screen",
+            "cutoff": SLEEP_SCREEN_CUTOFF,
+            "escalates_to": "psqi",
+            "extra_items": 18,
+            "basis": "PSQI has no validated short form, so it is administered in full or not at all.",
+        },
+    ],
+    "note": "Short-form scores are never extrapolated to long-form scales. A patient who screens "
+    "negative simply has no long-form score, and the models handle that natively.",
+}
+
+
+def escalation_plan(scores: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Which full instruments this patient's screeners indicate."""
+    plan: list[dict[str, Any]] = []
+    for rule in STEPPED_PROTOCOL["escalations"]:
+        screener = scores.get(rule["screener"]) or {}
+        score = screener.get("score")
+        if score is None:
+            continue
+        if score >= rule["cutoff"]:
+            plan.append(
+                {
+                    "instrument": rule["escalates_to"],
+                    "because": f"{screener.get('instrument', rule['screener'])} scored "
+                    f"{score} (cut-point {rule['cutoff']})",
+                    "extra_items": rule["extra_items"],
+                    "basis": rule["basis"],
+                }
+            )
+    return plan
+
+
+def score_phq2(raw: Mapping[str, Any] | None) -> ScoreResult:
+    keys = [i["id"] for i in PHQ2_ITEMS]
+    items = _coerce_items(raw, keys)
+    score = sum(min(3, max(0, v)) for v in items.values()) if items else None
+    positive = score is not None and score >= 3
+    return ScoreResult(
+        instrument="PHQ-2",
+        score=score,
+        max_score=6,
+        grade="Positive screen" if positive else ("Negative screen" if score is not None else None),
+        interpretation=(
+            "PHQ-2 >=3 - positive depression screen. Administer PHQ-9 and consider mental-health referral."
+            if positive
+            else "PHQ-2 <3 - depression screen negative."
+        )
+        if score is not None
+        else "",
+        answered=len(items),
+        expected=len(keys),
+        flags=["depression_screen_positive"] if positive else [],
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Visual Analogue Scales
+# --------------------------------------------------------------------------- #
+VAS_SCALES = [
+    {
+        "id": "vas_loudness",
+        "label": "Loudness",
+        "prompt": "How loud is your tinnitus right now?",
+        "low": "Silent",
+        "high": "Extremely loud",
+    },
+    {
+        "id": "vas_annoyance",
+        "label": "Annoyance",
+        "prompt": "How annoying is your tinnitus?",
+        "low": "Not at all",
+        "high": "Unbearable",
+    },
+    {
+        "id": "vas_awareness",
+        "label": "Awareness",
+        "prompt": "What percentage of your waking day are you aware of it?",
+        "low": "Never",
+        "high": "All the time",
+    },
+    {
+        "id": "vas_sleep_interference",
+        "label": "Sleep impact",
+        "prompt": "How much does it interfere with your sleep?",
+        "low": "Not at all",
+        "high": "Completely",
+    },
+]
+
+
+def score_vas(raw: Mapping[str, Any] | None) -> dict[str, float | None]:
+    raw = raw or {}
+    out: dict[str, float | None] = {}
+    for s in VAS_SCALES:
+        v = raw.get(s["id"])
+        try:
+            out[s["id"]] = round(min(10.0, max(0.0, float(v))), 1)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            out[s["id"]] = None
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Registry consumed by the frontend so item banks live in exactly one place
+# --------------------------------------------------------------------------- #
+INSTRUMENT_REGISTRY: dict[str, dict[str, Any]] = {
+    "thi": {
+        "name": "Tinnitus Handicap Inventory",
+        "abbrev": "THI",
+        "citation": "Newman CW, Jacobson GP, Spitzer JB. Arch Otolaryngol Head Neck Surg. 1996;122(2):143-8.",
+        "items": THI_ITEMS,
+        "options": THI_OPTIONS,
+        "max_score": 100,
+        "bands": [{"lo": lo, "hi": hi, "grade": g, "label": l} for lo, hi, g, l in THI_BANDS],
+        "mcid": THI_MCID,
+    },
+    "psqi": {
+        "name": "Pittsburgh Sleep Quality Index",
+        "abbrev": "PSQI",
+        "citation": "Buysse DJ, et al. Psychiatry Res. 1989;28(2):193-213.",
+        "items": PSQI_ITEMS,
+        "option_sets": {
+            "freq": PSQI_FREQ_OPTIONS,
+            "quality": PSQI_QUALITY_OPTIONS,
+            "problem": PSQI_PROBLEM_OPTIONS,
+        },
+        "max_score": 21,
+        "cutoff": 5,
+    },
+    "pss10": {
+        "name": "Perceived Stress Scale",
+        "abbrev": "PSS-10",
+        "citation": "Cohen S, Williamson G. In: The Social Psychology of Health. 1988.",
+        "items": PSS10_ITEMS,
+        "options": PSS10_OPTIONS,
+        "max_score": 40,
+    },
+    "gad7": {
+        "name": "Generalised Anxiety Disorder 7-item",
+        "abbrev": "GAD-7",
+        "citation": "Spitzer RL, et al. Arch Intern Med. 2006;166(10):1092-7.",
+        "items": GAD7_ITEMS,
+        "options": FOUR_POINT_OPTIONS,
+        "max_score": 21,
+        "escalation_only": True,
+    },
+    "gad2": {
+        "name": "Generalised Anxiety Disorder 2-item screener",
+        "abbrev": "GAD-2",
+        "citation": "Kroenke K, et al. Ann Intern Med. 2007;146(5):317-25.",
+        "items": [i for i in GAD7_ITEMS if i["id"] in GAD2_ITEM_IDS],
+        "options": FOUR_POINT_OPTIONS,
+        "max_score": 6,
+        "cutoff": GAD2_CUTOFF,
+        "escalates_to": "gad7",
+    },
+    "pss4": {
+        "name": "Perceived Stress Scale, 4-item",
+        "abbrev": "PSS-4",
+        "citation": "Cohen S, Williamson G. In: The Social Psychology of Health. 1988.",
+        "items": [i for i in PSS10_ITEMS if i["id"] in PSS4_ITEM_IDS],
+        "options": PSS10_OPTIONS,
+        "max_score": 16,
+        "cutoff": PSS4_CUTOFF,
+        "escalates_to": "pss10",
+    },
+    "sleep_screen": {
+        "name": "Tinnitus sleep-interference screener",
+        "abbrev": "Sleep screen",
+        "citation": "Single-item gate for the PSQI; the PSQI itself has no validated short form.",
+        "items": SLEEP_SCREEN_ITEMS,
+        "options": PSQI_FREQ_OPTIONS,
+        "max_score": 3,
+        "cutoff": SLEEP_SCREEN_CUTOFF,
+        "escalates_to": "psqi",
+    },
+    "phq2": {
+        "name": "Patient Health Questionnaire 2-item",
+        "abbrev": "PHQ-2",
+        "citation": "Kroenke K, Spitzer RL, Williams JB. Med Care. 2003;41(11):1284-92.",
+        "items": PHQ2_ITEMS,
+        "options": FOUR_POINT_OPTIONS,
+        "max_score": 6,
+    },
+    "vas": {
+        "name": "Tinnitus Visual Analogue Scales",
+        "abbrev": "VAS",
+        "citation": "Tinnitus Research Initiative minimum reporting standard.",
+        "items": VAS_SCALES,
+        "max_score": 10,
+    },
+}
+
+
+def score_all(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Score every instrument present in a submitted assessment payload.
+
+    Screeners and full instruments are read from the same item banks: the GAD-2 is
+    literally the first two GAD-7 items, and the PSS-4 is four of the PSS-10 items,
+    so both are scored from whichever item dictionary the client sent. A patient who
+    answered only the screener gets a screener score and a null long-form score,
+    which is the honest representation of what was administered.
+    """
+    gad_items = payload.get("gad7_items") or payload.get("gad2_items")
+    pss_items = payload.get("pss10_items") or payload.get("pss4_items")
+
+    scores: dict[str, Any] = {
+        "thi": score_thi(payload.get("thi_items")).to_dict(),
+        "vas": score_vas(payload.get("vas")),
+        "gad2": score_gad2(gad_items).to_dict(),
+        "phq2": score_phq2(payload.get("phq2_items")).to_dict(),
+        "pss4": score_pss4(pss_items).to_dict(),
+        "sleep_screen": score_sleep_screen(payload.get("sleep_screen_items")).to_dict(),
+        # Long forms are only scored when all their items are actually present, so a
+        # 2-item GAD-2 submission cannot masquerade as a partially-complete GAD-7.
+        "gad7": score_gad7(payload.get("gad7_items")).to_dict(),
+        "pss10": score_pss10(payload.get("pss10_items")).to_dict(),
+        "psqi": score_psqi(payload.get("psqi_items")).to_dict(),
+    }
+    scores["escalations"] = escalation_plan(scores)
+    return scores

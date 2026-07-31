@@ -1,0 +1,164 @@
+/* ==========================================================================
+   EchoSense AI — design tokens
+   ==========================================================================
+   Design language: "Press".
+
+   Swiss editorial printing, not a software dashboard. The reference is a good
+   medical poster or a Wim Crouwel timetable: bone paper, heavy black rules, one
+   loud ink, everything on a visible grid.
+
+   What makes it not look generated:
+
+     - **Borders are ink and they are thick.** 1.5–2px near-black, not a 1px grey
+       hairline. Cards sit on a hard offset shadow with no blur — a printed block
+       casting a flat shadow, which no template does.
+     - **No gradients, no glass, no glow.** Flat colour only.
+     - **Vermilion + cobalt + gold on bone.** A primary-ish triad from print, not
+       the teal/indigo/violet of every generated UI.
+     - **Small radii (4px).** Print corners, not pill buttons.
+     - **Display type is heavy and tight**, set large, with a coloured rule under
+       section heads — the way a printed page announces a section.
+
+   Dark mode inverts the press: ink paper, bone type, the same three inks pushed
+   brighter so they hold on black.
+   ========================================================================== */
+
+:root,
+:root[data-theme="light"] {
+  /* -- type ---------------------------------------------------------------- */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
+    "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI",
+    system-ui, -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", Menlo, Consolas, ui-monospace, monospace;
+  --font-serif: Constantia, Charter, "Iowan Old Style", Georgia, serif;
+
+  --fs-micro: 0.6875rem;
+  --fs-tiny: 0.8125rem;
+  --fs-small: 0.875rem;
+  --fs-body: 0.9375rem;
+  --fs-lead: 1.0625rem;
+  --fs-h4: 1.125rem;
+  --fs-h3: 1.5rem;
+  --fs-h2: 2rem;
+  --fs-h1: 2.75rem;
+  --fs-readout: 2.5rem;
+  --fs-readout-lg: 3.75rem;
+
+  --track-label: 0.09em;
+  --track-display: -0.03em;
+
+  /* -- spacing -------------------------------------------------------------- */
+  --s1: 4px;   --s2: 8px;   --s3: 12px;  --s4: 16px;
+  --s5: 22px;  --s6: 28px;  --s8: 36px;  --s10: 48px;
+  --s12: 60px; --s16: 76px; --s20: 100px;
+
+  --radius: 5px;
+  --radius-sm: 4px;
+  --radius-lg: 6px;
+  --radius-pill: 3px;      /* deliberately square-ish — print, not pills */
+  --hairline: 1.5px;
+  --rail: 232px;           /* left navigation rail */
+
+  /* -- surfaces ------------------------------------------------------------- */
+  --paper: #ece7dc;         /* bone ground */
+  --paper-raised: #fffdf7;  /* card stock */
+  --paper-sunken: #e2dbcc;
+  --paper-deep: #d5ccb9;
+
+  --ink: #17171b;
+  --ink-2: #4c4c55;
+  --ink-3: #78787f;
+  --ink-4: #a3a3a9;
+
+  /* Rules are ink. That single decision does most of the work. */
+  --line: #17171b;
+  --line-strong: #17171b;
+  --line-faint: rgba(23, 23, 27, 0.16);
+
+  /* Primary — vermilion. The loud ink. */
+  --signal: #f04a1e;
+  --signal-hot: #d63c12;
+  --signal-wash: #fbe3da;
+  --signal-line: #17171b;
+
+  /* Secondary — cobalt, for the second data dimension. */
+  --data: #2b4bff;
+  --data-2: #1f38cc;
+  --data-wash: #dfe3ff;
+
+  /* Status. Flat, printed colours. */
+  --ok: #1a7f4b;
+  --ok-wash: #d9ecdf;
+  --warn: #cc8500;
+  --warn-wash: #fbeed0;
+  --crit: #d0182f;
+  --crit-wash: #fadde0;
+  --info: #2b4bff;
+  --info-wash: #dfe3ff;
+
+  --gold: #f2c500;
+
+  /* Audiogram convention: right ear red, left ear blue. */
+  --ear-right: #d0182f;
+  --ear-left: #2b4bff;
+
+  --focus: #2b4bff;
+
+  /* Hard offset shadows — a printed block, no blur anywhere. */
+  --shadow-sm: 2px 2px 0 var(--ink);
+  --shadow: 4px 4px 0 var(--ink);
+  --shadow-lg: 7px 7px 0 var(--ink);
+  --glow: none;
+  --shadow-inset: none;
+  --grain-opacity: 0.05;
+}
+
+:root[data-theme="dark"] {
+  /* -- the press inverted --------------------------------------------------- */
+  --paper: #131316;
+  --paper-raised: #1c1c21;
+  --paper-sunken: #101013;
+  --paper-deep: #0b0b0d;
+
+  --ink: #f2ede2;
+  --ink-2: #b9b4a9;
+  --ink-3: #8b8780;
+  --ink-4: #615e59;
+
+  --line: #f2ede2;
+  --line-strong: #f2ede2;
+  --line-faint: rgba(242, 237, 226, 0.18);
+
+  --signal: #ff6a3d;
+  --signal-hot: #ff8a63;
+  --signal-wash: #3a1b10;
+  --signal-line: #f2ede2;
+
+  --data: #7d90ff;
+  --data-2: #9aa8ff;
+  --data-wash: #1a1e3d;
+
+  --ok: #4bc47f;
+  --ok-wash: #12281c;
+  --warn: #e8a93c;
+  --warn-wash: #2e2312;
+  --crit: #ff5f70;
+  --crit-wash: #34161a;
+  --info: #7d90ff;
+  --info-wash: #1a1e3d;
+
+  --gold: #ffd93d;
+
+  --ear-right: #ff5f70;
+  --ear-left: #7d90ff;
+
+  --focus: #7d90ff;
+
+  --shadow-sm: 2px 2px 0 var(--ink);
+  --shadow: 4px 4px 0 var(--ink);
+  --shadow-lg: 7px 7px 0 var(--ink);
+  --glow: none;
+  --shadow-inset: none;
+  --grain-opacity: 0.04;
+}

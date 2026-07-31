@@ -1,0 +1,146 @@
+"""Django settings for EchoSense AI.
+
+SQLite by default so the platform runs with zero infrastructure; point
+``ECHOSENSE_DATABASE_URL`` at PostgreSQL for deployment without a code change.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from datetime import timedelta
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+SECRET_KEY = os.environ.get("ECHOSENSE_SECRET_KEY", "dev-only-change-me-in-production")
+DEBUG = os.environ.get("ECHOSENSE_DEBUG", "1") == "1"
+ALLOWED_HOSTS = os.environ.get("ECHOSENSE_ALLOWED_HOSTS", "*").split(",")
+
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "django.contrib.staticfiles",
+    "rest_framework",
+    "corsheaders",
+    "api",
+]
+
+MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "api.middleware.TimingMiddleware",
+]
+
+ROOT_URLCONF = "echosense.urls"
+WSGI_APPLICATION = "echosense.wsgi.application"
+ASGI_APPLICATION = "echosense.asgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+    }
+]
+
+# --------------------------------------------------------------------------- #
+# Database
+# --------------------------------------------------------------------------- #
+DATABASE_URL = os.environ.get("ECHOSENSE_DATABASE_URL", "")
+
+if DATABASE_URL.startswith("postgres"):
+    # postgresql://user:pass@host:port/name
+    from urllib.parse import urlparse
+
+    parsed = urlparse(DATABASE_URL)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": (parsed.path or "/echosense").lstrip("/"),
+            "USER": parsed.username or "",
+            "PASSWORD": parsed.password or "",
+            "HOST": parsed.hostname or "localhost",
+            "PORT": str(parsed.port or 5432),
+            "CONN_MAX_AGE": 60,
+        }
+    }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "echosense.sqlite3",
+            "OPTIONS": {
+                # WAL keeps concurrent reads from blocking the writer, so the demo
+                # database behaves like the production Postgres under load.
+                "init_command": "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
+                "transaction_mode": "IMMEDIATE",
+            },
+        }
+    }
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+AUTH_USER_MODEL = "api.User"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+]
+
+LANGUAGE_CODE = "en-gb"
+TIME_ZONE = "UTC"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# --------------------------------------------------------------------------- #
+# REST framework
+# --------------------------------------------------------------------------- #
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ),
+    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
+    "DEFAULT_RENDERER_CLASSES": (
+        "rest_framework.renderers.JSONRenderer",
+        "rest_framework.renderers.BrowsableAPIRenderer",
+    ),
+    "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "api.exceptions.handler",
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=12),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    "USER_ID_FIELD": "id",
+    "USER_ID_CLAIM": "user_id",
+}
+
+# --------------------------------------------------------------------------- #
+# CORS — the SPA is served separately in development
+# --------------------------------------------------------------------------- #
+CORS_ALLOWED_ORIGIN_REGEXES = [r"^http://(localhost|127\.0\.0\.1):\d+$"]
+CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ["X-Process-Time", "X-Consented-Patients", "X-Rows"]
+
+# --------------------------------------------------------------------------- #
+# Domain settings (read via echosense.appconfig by the framework-free packages)
+# --------------------------------------------------------------------------- #
+ARTIFACTS_DIR = BASE_DIR / "artifacts"
+MODEL_VERSION = "esai-predict-2.0.0"
+ANTHROPIC_API_KEY = os.environ.get("ECHOSENSE_ANTHROPIC_API_KEY") or None
+ANTHROPIC_MODEL = os.environ.get("ECHOSENSE_ANTHROPIC_MODEL", "claude-sonnet-5")
+
+APP_NAME = "EchoSense AI"
+API_VERSION = "2.0.0"
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {"django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False}},
+}

@@ -1,0 +1,2033 @@
+"""API views.
+
+URL paths are unchanged from the previous implementation, so the SPA needed no
+rewrite when the backend moved to Django — the contract is the contract.
+
+Every view that touches a patient record resolves it through
+`permissions.resolve_patient`, which is the single place the "a patient may only
+reach their own record" rule is enforced.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import threading
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from django.conf import settings as dj_settings
+from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponse
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from chat.engine import respond as chat_respond
+from chat.knowledge import CRISIS_RESOURCES, EDUCATION_TOPICS, LANGUAGES
+from clinical.audiometry import (
+    AUDIOMETRIC_FREQS,
+    CORE_FREQ_ORDER,
+    EXTENDED_FREQS,
+    HF_PTA_FREQS,
+    INTER_OCTAVE_FREQS,
+    INTER_OCTAVE_GAP_DB,
+    PTA_FREQS,
+    analyse_audiogram,
+    classify_residual_inhibition,
+    maskability,
+)
+from clinical.coding import build_fhir_bundle
+from clinical.instruments import INSTRUMENT_REGISTRY, STEPPED_PROTOCOL, score_all
+from dsp.synthesis import analyse_prescription_spectrum
+from dsp.therapy import adapt as adapt_program, catalogue as therapy_catalogue, prescribe
+from ml.features import FEATURES, TARGETS
+from ml.predict import ModelsUnavailable, clear_cache, load_bundle, predict_all
+
+from .models import (
+    Alert,
+    Appointment,
+    Assessment,
+    AssessmentStatus,
+    AuditLog,
+    ChatMessage,
+    ClinicalNote,
+    DiaryEntry,
+    MedicationReminder,
+    Patient,
+    Prediction,
+    Role,
+    TherapyPrescription,
+    TherapySession,
+    User,
+)
+from .permissions import IsClinician, assert_clinician_access, resolve_patient, visible_patients
+from .serializers import (
+    AlertSerializer,
+    AppointmentSerializer,
+    AssessmentSerializer,
+    AssessmentSubmitSerializer,
+    ChatRequestSerializer,
+    ClinicalNoteSerializer,
+    DiarySerializer,
+    LoginSerializer,
+    MedicationReminderSerializer,
+    PatientProfileUpdateSerializer,
+    PatientSerializer,
+    PrescriptionSerializer,
+    RegisterSerializer,
+    TherapySessionSerializer,
+    WhatIfSerializer,
+)
+from .services import analysis as svc
+from .services.monitoring import check_diary_alerts, diary_analytics, sync_alerts, trigger_correlation, triage_score
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def audit(request, action: str, entity: str = "", entity_id: int | None = None, **meta) -> None:
+    """Append to the audit trail. Never raises — a failed audit write must not take
+    down the clinical action it was recording."""
+    try:
+        AuditLog.objects.create(
+            actor=request.user if getattr(request, "user", None) and request.user.is_authenticated else None,
+            action=action,
+            entity=entity,
+            entity_id=entity_id,
+            meta=meta,
+        )
+    except Exception:
+        pass
+
+
+def issue_token(user: User) -> dict[str, Any]:
+    refresh = RefreshToken.for_user(user)
+    patient = Patient.objects.filter(user=user).first()
+    user.last_login = timezone.now()
+    user.save(update_fields=["last_login"])
+    return {
+        "access_token": str(refresh.access_token),
+        "refresh_token": str(refresh),
+        "token_type": "bearer",
+        "role": user.role,
+        "user_id": user.id,
+        "patient_id": patient.id if patient else None,
+        "full_name": user.full_name,
+        "locale": user.locale,
+    }
+
+
+def patient_context(patient: Patient) -> dict[str, Any]:
+    """Everything the analysis pipeline needs for this patient, in one place."""
+    return {
+        "patient": svc.patient_dict(patient),
+        "diary": svc.diary_dicts(list(DiaryEntry.objects.filter(patient=patient).order_by("entry_date"))),
+        "sessions": svc.session_dicts(list(TherapySession.objects.filter(patient=patient).order_by("started_at"))),
+    }
+
+
+def latest_complete(patient: Patient) -> Assessment | None:
+    return (
+        Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE)
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def active_prescription(patient: Patient) -> TherapyPrescription | None:
+    return TherapyPrescription.objects.filter(patient=patient, active=True).order_by("-revision").first()
+
+
+# --------------------------------------------------------------------------- #
+# Auth
+# --------------------------------------------------------------------------- #
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def login(request):
+    serializer = LoginSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    email = serializer.validated_data["email"].lower()
+
+    user = User.objects.filter(email=email).first()
+    if user is None or not user.check_password(serializer.validated_data["password"]):
+        return Response({"detail": "Incorrect email or password."}, status=status.HTTP_401_UNAUTHORIZED)
+    if not user.is_active:
+        return Response({"detail": "Account deactivated."}, status=status.HTTP_403_FORBIDDEN)
+
+    audit(request, "login", "user", user.id)
+    return Response(issue_token(user))
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@transaction.atomic
+def register(request):
+    serializer = RegisterSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+
+    user = User.objects.create_user(
+        email=data["email"],
+        password=data["password"],
+        full_name=data["full_name"],
+        role=data["role"],
+        locale=data.get("locale", "en"),
+    )
+
+    if user.role == Role.PATIENT:
+        # Assign to the clinician with the smallest caseload so a new signup is
+        # never orphaned without a reviewer.
+        clinicians = list(User.objects.filter(role=Role.CLINICIAN))
+        chosen = min(clinicians, key=lambda c: c.caseload.count(), default=None) if clinicians else None
+        Patient.objects.create(
+            user=user,
+            clinician=chosen,
+            mrn=f"ESA-2026-{Patient.objects.count() + 1:05d}",
+            date_of_birth=data.get("date_of_birth"),
+            sex=data.get("sex") or "",
+        )
+
+    return Response(issue_token(user), status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET"])
+def me(request):
+    user = request.user
+    out: dict[str, Any] = {
+        "user_id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "locale": user.locale,
+        "created_at": user.created_at,
+        "last_login": user.last_login,
+    }
+    patient = Patient.objects.select_related("user", "clinician").filter(user=user).first()
+    if patient:
+        out["patient"] = PatientSerializer(patient).data
+    return Response(out)
+
+
+@api_view(["PATCH"])
+def set_locale(request):
+    user = request.user
+    user.locale = str(request.query_params.get("locale") or request.data.get("locale") or "en")[:12]
+    user.save(update_fields=["locale"])
+    return Response({"locale": user.locale})
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def demo_accounts(request):
+    """Seeded credentials, so a reviewer can sign in without reading the README."""
+    from api.management.commands.seed_demo import DEMO_EMAILS, DEMO_PASSWORD
+
+    rows = []
+    for user in User.objects.filter(email__in=sorted(DEMO_EMAILS)).select_related("patient"):
+        patient = Patient.objects.filter(user=user).first()
+        rows.append(
+            {
+                "email": user.email,
+                "password": DEMO_PASSWORD,
+                "role": user.role,
+                "full_name": user.full_name,
+                "mrn": patient.mrn if patient else None,
+                "note": "Seeded demonstration account.",
+            }
+        )
+    return Response({"accounts": rows, "seeded": bool(rows)})
+
+
+# --------------------------------------------------------------------------- #
+# Patients
+# --------------------------------------------------------------------------- #
+@api_view(["GET", "PATCH"])
+def patient_me(request):
+    patient = resolve_patient(request)
+    if request.method == "PATCH":
+        serializer = PatientProfileUpdateSerializer(patient, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        audit(request, "patient.update_profile", "patient", patient.id, fields=sorted(request.data.keys()))
+    return Response(PatientSerializer(patient).data)
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def patient_list(request):
+    return Response(PatientSerializer(visible_patients(request.user), many=True).data)
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsClinician])
+def patient_detail(request, patient_id: int):
+    patient = Patient.objects.select_related("user", "clinician").filter(pk=patient_id).first()
+    if patient is None:
+        return Response({"detail": "Patient not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, patient)
+
+    if request.method == "PATCH":
+        serializer = PatientProfileUpdateSerializer(patient, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        audit(request, "patient.update", "patient", patient.id)
+    return Response(PatientSerializer(patient).data)
+
+
+# --------------------------------------------------------------------------- #
+# Education content for the 3D ear model
+# --------------------------------------------------------------------------- #
+from .content import EAR_MODEL_LAYERS  # noqa: E402
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def ear_model(request):
+    return Response(
+        {
+            "layers": EAR_MODEL_LAYERS,
+            "note": "The 3D model is a schematic teaching aid built to scale relationships rather "
+            "than anatomical exactness. It is not a diagnostic image.",
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Assessments
+# --------------------------------------------------------------------------- #
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instruments(request):
+    """Item banks, options, grading bands and the stepped protocol.
+
+    Served from the backend so the questionnaire the patient sees and the scoring
+    algorithm are guaranteed to be the same version.
+    """
+    return Response(
+        {
+            "instruments": INSTRUMENT_REGISTRY,
+            "stepped_protocol": STEPPED_PROTOCOL,
+            "audiometry": {
+                "standard_frequencies": list(AUDIOMETRIC_FREQS),
+                "core_order": list(CORE_FREQ_ORDER),
+                "inter_octave_frequencies": list(INTER_OCTAVE_FREQS),
+                "inter_octave_gap_db": INTER_OCTAVE_GAP_DB,
+                "extended_frequencies": list(EXTENDED_FREQS),
+                "pta_frequencies": list(PTA_FREQS),
+                "hf_pta_frequencies": list(HF_PTA_FREQS),
+                "level_step_db": 5,
+                "level_range_db": [-10, 100],
+                "method": "Modified Hughson-Westlake: 10 dB down on a response, 5 dB up on no "
+                "response; threshold is the lowest level with 2 of 3 ascending responses.",
+                "adaptive_note": "BSA recommended procedure — octave frequencies as standard, with "
+                f"inter-octave frequencies added only when adjacent octaves differ by >= "
+                f"{INTER_OCTAVE_GAP_DB} dB.",
+            },
+            "optional_modules": {
+                "psychoacoustics": {
+                    "modules": ["pitch_match", "loudness_match", "mml", "residual_inhibition"],
+                    "required": False,
+                    "basis": "AAO-HNSF clinical practice guideline: routine psychoacoustic testing is "
+                    "not required for initial tinnitus assessment. It is offered because it is what "
+                    "makes a therapy notch possible, not because every patient needs it.",
+                }
+            },
+        }
+    )
+
+
+def apply_submission(assessment: Assessment, data: dict[str, Any]) -> None:
+    """Merge a partial submission onto the row, then rescore everything."""
+    if "device_profile" in data:
+        assessment.device_profile = {**(assessment.device_profile or {}), **data["device_profile"]}
+
+    if "audiogram" in data:
+        merged = {**(assessment.audiogram or {})}
+        for ear, thresholds in data["audiogram"].items():
+            side = {**(merged.get(ear) or {})}
+            side.update({str(int(float(f))): float(v) for f, v in thresholds.items()})
+            merged[ear] = side
+        assessment.audiogram = merged
+
+    for field in (
+        "pitch_match_hz", "pitch_match_confidence", "loudness_match_db_sl", "loudness_match_db_hl",
+        "mml_db_sl", "ri_depth_pct", "ri_duration_s", "ldl_left", "ldl_right",
+        "octave_confusion", "tinnitus_bandwidth", "pitch_match_ear",
+        "pitch_match_trace", "ri_trace",
+    ):
+        if field in data:
+            setattr(assessment, field, data[field])
+
+    # Questionnaire item banks merge, so a patient can answer across sittings and
+    # so a GAD-7 escalation adds to the GAD-2 items already stored.
+    for field in ("thi_items", "psqi_items", "pss10_items", "gad7_items", "phq2_items"):
+        if field in data:
+            setattr(assessment, field, {**(getattr(assessment, field) or {}), **data[field]})
+    # Short forms are subsets of their long forms, so they merge into the same bank.
+    if "gad2_items" in data:
+        assessment.gad7_items = {**(assessment.gad7_items or {}), **data["gad2_items"]}
+    if "pss4_items" in data:
+        assessment.pss10_items = {**(assessment.pss10_items or {}), **data["pss4_items"]}
+    if "sleep_screen_items" in data:
+        raw = data["sleep_screen_items"].get("sleep_screen")
+        if raw is not None:
+            assessment.sleep_screen_score = int(raw)
+
+    if "vas" in data:
+        for key, value in data["vas"].items():
+            if key in {"vas_loudness", "vas_annoyance", "vas_awareness", "vas_sleep_interference"}:
+                setattr(assessment, key, float(value))
+
+    if data.get("modules_done"):
+        assessment.modules_done = sorted(set((assessment.modules_done or []) + data["modules_done"]))
+
+    rescore(assessment)
+
+
+def rescore(assessment: Assessment) -> None:
+    """Recompute every derived column from the stored raw responses."""
+    raw = {
+        "thi_items": assessment.thi_items,
+        "psqi_items": assessment.psqi_items,
+        "pss10_items": assessment.pss10_items,
+        "pss4_items": assessment.pss10_items,
+        "gad7_items": assessment.gad7_items,
+        "gad2_items": assessment.gad7_items,
+        "phq2_items": assessment.phq2_items,
+        "sleep_screen_items": {"sleep_screen": assessment.sleep_screen_score}
+        if assessment.sleep_screen_score is not None
+        else {},
+        "vas": {
+            "vas_loudness": assessment.vas_loudness,
+            "vas_annoyance": assessment.vas_annoyance,
+            "vas_awareness": assessment.vas_awareness,
+            "vas_sleep_interference": assessment.vas_sleep_interference,
+        },
+    }
+    scores = score_all(raw)
+
+    assessment.thi_score = scores["thi"]["score"]
+    assessment.thi_grade = scores["thi"]["grade"] or ""
+    assessment.thi_subscales = scores["thi"]["subscales"]
+    assessment.psqi_score = scores["psqi"]["score"]
+    assessment.psqi_grade = scores["psqi"]["grade"] or ""
+    assessment.pss10_score = scores["pss10"]["score"]
+    assessment.pss10_grade = scores["pss10"]["grade"] or ""
+    assessment.gad7_score = scores["gad7"]["score"]
+    assessment.gad7_grade = scores["gad7"]["grade"] or ""
+    assessment.phq2_score = scores["phq2"]["score"]
+    assessment.gad2_score = scores["gad2"]["score"]
+    assessment.pss4_score = scores["pss4"]["score"]
+    assessment.escalated_instruments = [e["instrument"] for e in scores.get("escalations", [])]
+
+    aa = analyse_audiogram(assessment.audiogram)
+    assessment.pta_left = aa["pta_left"]
+    assessment.pta_right = aa["pta_right"]
+    assessment.hf_pta_left = aa["hf_pta_left"]
+    assessment.hf_pta_right = aa["hf_pta_right"]
+    assessment.hearing_grade = aa["who_grade"] or ""
+    assessment.audiometric_notch_hz = aa["audiometric_notch_hz"]
+
+    assessment.ri_category = (
+        classify_residual_inhibition(assessment.ri_depth_pct, assessment.ri_duration_s)["category"] or ""
+    )
+
+
+@api_view(["GET", "POST"])
+def assessments(request):
+    patient = resolve_patient(request)
+
+    if request.method == "POST":
+        # Reuse any in-progress assessment so a refresh does not strand half-finished data.
+        existing = (
+            Assessment.objects.filter(patient=patient, status=AssessmentStatus.IN_PROGRESS)
+            .order_by("-created_at")
+            .first()
+        )
+        if existing:
+            return Response(AssessmentSerializer(existing).data)
+        created = Assessment.objects.create(patient=patient)
+        audit(request, "assessment.create", "assessment", created.id)
+        return Response(AssessmentSerializer(created).data, status=status.HTTP_201_CREATED)
+
+    rows = Assessment.objects.filter(patient=patient).order_by("-created_at")
+    return Response(AssessmentSerializer(rows, many=True).data)
+
+
+@api_view(["GET"])
+def assessment_latest(request):
+    patient = resolve_patient(request)
+    assessment = latest_complete(patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment on record."}, status=status.HTTP_404_NOT_FOUND)
+    return Response(AssessmentSerializer(assessment).data)
+
+
+def _load_assessment(patient: Patient, assessment_id: int) -> Assessment | None:
+    return Assessment.objects.filter(pk=assessment_id, patient=patient).first()
+
+
+@api_view(["GET", "PATCH", "DELETE"])
+def assessment_detail(request, assessment_id: int):
+    patient = resolve_patient(request)
+    assessment = _load_assessment(patient, assessment_id)
+    if assessment is None:
+        return Response({"detail": "Assessment not found for this patient."}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == "PATCH":
+        if assessment.status == AssessmentStatus.COMPLETE:
+            return Response(
+                {"detail": "This assessment is finalised. Start a new one to record new measurements."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        serializer = AssessmentSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        apply_submission(assessment, data)
+
+        # Remember the headphone calibration so returning patients can skip it.
+        if data.get("save_calibration") and data.get("device_profile"):
+            patient.saved_device_profile = assessment.device_profile
+            patient.save(update_fields=["saved_device_profile"])
+
+        assessment.save()
+        audit(request, "assessment.save_module", "assessment", assessment.id, modules=data.get("modules_done"))
+        return Response(AssessmentSerializer(assessment).data)
+
+    if request.method == "DELETE":
+        if assessment.status == AssessmentStatus.COMPLETE:
+            return Response(
+                {"detail": "Completed assessments are part of the clinical record and cannot be deleted."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        assessment.status = AssessmentStatus.ABANDONED
+        assessment.save(update_fields=["status"])
+        audit(request, "assessment.abandon", "assessment", assessment.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    return Response(AssessmentSerializer(assessment).data)
+
+
+def run_analysis(patient: Patient, assessment: Assessment, **kwargs) -> dict[str, Any]:
+    ctx = patient_context(patient)
+    return svc.analyse(
+        patient=ctx["patient"],
+        assessment=svc.assessment_dict(assessment),
+        diary=ctx["diary"],
+        sessions=ctx["sessions"],
+        **kwargs,
+    )
+
+
+@transaction.atomic
+def finalise_assessment(patient: Patient, assessment: Assessment) -> dict[str, Any]:
+    """Close the assessment and run the full pipeline.
+
+    This is the single write path that produces the derived record: instrument
+    scores, composites, red-flag alerts, a stored Prediction and an active
+    TherapyPrescription. Everything the dashboards read is written here.
+    """
+    rescore(assessment)
+    result = run_analysis(patient, assessment)
+
+    assessment.derived = {
+        **(assessment.derived or {}),
+        **result["derived"],
+        "summary": result["summary"],
+        "red_flags": result["red_flags"],
+        "escalations": result.get("escalations", []),
+        "audiometry_plan": result.get("audiometry_plan", {}),
+    }
+    assessment.icd11_codes = result["icd11"]
+    assessment.status = AssessmentStatus.COMPLETE
+    assessment.completed_at = assessment.completed_at or timezone.now()
+    assessment.save()
+
+    prediction = result.get("prediction")
+    if prediction:
+        outputs = prediction["outputs"]
+        Prediction.objects.update_or_create(
+            assessment=assessment,
+            defaults={
+                "model_version": prediction["model_version"],
+                "predicted_dominant_hz": outputs.get("dominant_hz"),
+                "predicted_loudness_db_sl": outputs.get("loudness_db_sl"),
+                "severity_progression_thi": outputs.get("thi_6mo"),
+                "distress_class": outputs.get("distress_class") or "",
+                "distress_confidence": outputs.get("distress_class_confidence"),
+                "worsening_risk": outputs.get("worsening_risk"),
+                "risk_band": outputs.get("risk_band") or "",
+                "therapy_response_likelihood": outputs.get("therapy_response"),
+                "explanations": prediction.get("explanations"),
+                "feature_vector": prediction.get("feature_vector"),
+                "confidence_interval": prediction.get("intervals"),
+            },
+        )
+
+    therapy = result.get("therapy")
+    if therapy:
+        TherapyPrescription.objects.filter(patient=patient, active=True).update(active=False)
+        revision = (
+            TherapyPrescription.objects.filter(patient=patient)
+            .order_by("-revision")
+            .values_list("revision", flat=True)
+            .first()
+            or 0
+        ) + 1
+        TherapyPrescription.objects.create(
+            patient=patient,
+            assessment=assessment,
+            revision=revision,
+            active=True,
+            generated_by="ai",
+            created_at=assessment.created_at,
+            program=therapy["program"],
+            daily_minutes_target=therapy["daily_minutes_target"],
+            rationale=therapy["rationale"],
+            guardrails=therapy["guardrails"],
+            review_after_days=therapy["review_after_days"],
+        )
+
+    alerts = sync_alerts(
+        patient=patient,
+        red_flags=result["red_flags"],
+        prediction=prediction,
+        assessment_id=assessment.id,
+    )
+    result["alerts_created"] = [
+        {"kind": a.kind, "title": a.title, "severity": a.severity} for a in alerts
+    ]
+    return result
+
+
+@api_view(["POST"])
+def assessment_finalise(request, assessment_id: int):
+    patient = resolve_patient(request)
+    assessment = _load_assessment(patient, assessment_id)
+    if assessment is None:
+        return Response({"detail": "Assessment not found for this patient."}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.data:
+        serializer = AssessmentSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        apply_submission(assessment, serializer.validated_data)
+
+    result = finalise_assessment(patient, assessment)
+    audit(
+        request,
+        "assessment.finalise",
+        "assessment",
+        assessment.id,
+        thi=assessment.thi_score,
+        red_flags=result["red_flags"]["count"],
+    )
+    assessment.refresh_from_db()
+    return Response({"assessment": AssessmentSerializer(assessment).data, "analysis": result})
+
+
+@api_view(["GET"])
+def assessment_analysis(request, assessment_id: int):
+    """Recompute the analysis on demand — never served from a stale cache."""
+    patient = resolve_patient(request)
+    assessment = _load_assessment(patient, assessment_id)
+    if assessment is None:
+        return Response({"detail": "Assessment not found for this patient."}, status=status.HTTP_404_NOT_FOUND)
+
+    result = run_analysis(
+        patient,
+        assessment,
+        include_prediction=request.query_params.get("include_prediction", "true") != "false",
+        include_therapy=request.query_params.get("include_therapy", "true") != "false",
+    )
+    return Response({"assessment": AssessmentSerializer(assessment).data, "analysis": result})
+
+
+# --------------------------------------------------------------------------- #
+# Therapy
+# --------------------------------------------------------------------------- #
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def therapy_catalogue_view(request):
+    return Response(
+        {
+            "modalities": therapy_catalogue(),
+            "families": {
+                "neuromodulation": "Aims to change the abnormal neural activity generating the percept.",
+                "masking": "Reduces the audibility of the percept for immediate relief.",
+                "habituation": "Lowers the salience of the percept so attention stops capturing it.",
+                "relaxation": "Reduces the autonomic arousal that amplifies tinnitus.",
+                "psychological": "Targets the thoughts and stress response maintaining distress.",
+                "sleep": "Supports sleep onset without creating overnight dependence.",
+                "hyperacusis": "Graded desensitisation for reduced sound tolerance.",
+            },
+        }
+    )
+
+
+@api_view(["GET"])
+def therapy_current(request):
+    patient = resolve_patient(request)
+    prescription = active_prescription(patient)
+    if prescription is None:
+        return Response(
+            {"detail": "No active therapy plan. Complete an assessment to have one generated."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    return Response(PrescriptionSerializer(prescription).data)
+
+
+@api_view(["GET"])
+def therapy_history(request):
+    patient = resolve_patient(request)
+    rows = TherapyPrescription.objects.filter(patient=patient).order_by("-revision")
+    return Response(PrescriptionSerializer(rows, many=True).data)
+
+
+@api_view(["POST"])
+@transaction.atomic
+def therapy_generate(request):
+    patient = resolve_patient(request)
+    assessment_id = request.query_params.get("assessment_id")
+    assessment = (
+        _load_assessment(patient, int(assessment_id)) if assessment_id else latest_complete(patient)
+    )
+    if assessment is None:
+        return Response(
+            {"detail": "A completed assessment is required first."}, status=status.HTTP_400_BAD_REQUEST
+        )
+
+    plan = run_analysis(patient, assessment)["therapy"]
+    TherapyPrescription.objects.filter(patient=patient, active=True).update(active=False)
+    revision = (
+        TherapyPrescription.objects.filter(patient=patient)
+        .order_by("-revision")
+        .values_list("revision", flat=True)
+        .first()
+        or 0
+    ) + 1
+    prescription = TherapyPrescription.objects.create(
+        patient=patient,
+        assessment=assessment,
+        revision=revision,
+        active=True,
+        generated_by="ai",
+        program=plan["program"],
+        daily_minutes_target=plan["daily_minutes_target"],
+        rationale=plan["rationale"],
+        guardrails=plan["guardrails"],
+        review_after_days=plan["review_after_days"],
+    )
+    audit(request, "therapy.generate", "prescription", prescription.id, revision=revision)
+    return Response(PrescriptionSerializer(prescription).data)
+
+
+@api_view(["POST"])
+@transaction.atomic
+def therapy_adapt(request):
+    patient = resolve_patient(request)
+    prescription = active_prescription(patient)
+    if prescription is None:
+        return Response({"detail": "No active plan to adapt."}, status=status.HTTP_404_NOT_FOUND)
+
+    sessions = list(TherapySession.objects.filter(patient=patient).order_by("started_at"))
+    if len(sessions) < 4:
+        return Response(
+            {
+                "detail": f"Adaptation needs at least 4 logged sessions; {len(sessions)} recorded so far."
+            },
+            status=status.HTTP_412_PRECONDITION_FAILED,
+        )
+
+    updated = adapt_program(
+        current={
+            "revision": prescription.revision,
+            "program": prescription.program or [],
+            "daily_minutes_target": prescription.daily_minutes_target,
+            "rationale": prescription.rationale or [],
+            "guardrails": prescription.guardrails or {},
+            "review_after_days": prescription.review_after_days,
+        },
+        session_history=svc.session_dicts(sessions),
+        diary=svc.diary_dicts(list(DiaryEntry.objects.filter(patient=patient).order_by("entry_date"))),
+    )
+
+    prescription.active = False
+    prescription.save(update_fields=["active"])
+    revised = TherapyPrescription.objects.create(
+        patient=patient,
+        assessment=prescription.assessment,
+        revision=updated["revision"],
+        active=True,
+        generated_by="ai",
+        program=updated["program"],
+        daily_minutes_target=updated["daily_minutes_target"],
+        rationale=(prescription.rationale or []) + updated.get("adaptation_notes", []),
+        guardrails={
+            **(prescription.guardrails or {}),
+            "adaptation": {
+                "effectiveness_by_modality": updated.get("effectiveness_by_modality"),
+                "adherence_pct": updated.get("adherence_pct"),
+                "diary_trend": updated.get("diary_trend"),
+            },
+        },
+        review_after_days=prescription.review_after_days,
+    )
+    audit(request, "therapy.adapt", "prescription", revised.id, revision=revised.revision)
+    return Response(PrescriptionSerializer(revised).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsClinician])
+def therapy_approve(request):
+    patient = resolve_patient(request)
+    prescription = TherapyPrescription.objects.filter(
+        pk=request.query_params.get("prescription_id"), patient=patient
+    ).first()
+    if prescription is None:
+        return Response({"detail": "Prescription not found for this patient."}, status=status.HTTP_404_NOT_FOUND)
+    prescription.approved_by = request.user
+    prescription.generated_by = "clinician_approved"
+    prescription.save(update_fields=["approved_by", "generated_by"])
+    audit(request, "therapy.approve", "prescription", prescription.id)
+    return Response(PrescriptionSerializer(prescription).data)
+
+
+@api_view(["GET", "POST"])
+def therapy_sessions(request):
+    patient = resolve_patient(request)
+
+    if request.method == "POST":
+        serializer = TherapySessionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        prescription_id = data.pop("prescription_id", None)
+        prescription = (
+            TherapyPrescription.objects.filter(pk=prescription_id, patient=patient).first()
+            if prescription_id
+            else active_prescription(patient)
+        )
+        session = TherapySession.objects.create(patient=patient, prescription=prescription, **data)
+
+        # Roll the minutes into today's diary entry so adherence and symptom data
+        # live on the same timeline.
+        entry = DiaryEntry.objects.filter(patient=patient, entry_date=date.today()).first()
+        if entry:
+            entry.therapy_minutes = (entry.therapy_minutes or 0) + round(session.actual_seconds / 60)
+            entry.save(update_fields=["therapy_minutes"])
+
+        return Response(TherapySessionSerializer(session).data, status=status.HTTP_201_CREATED)
+
+    days = int(request.query_params.get("days", 90))
+    since = timezone.now() - timedelta(days=days)
+    rows = TherapySession.objects.filter(patient=patient, started_at__gte=since).order_by("-started_at")
+    return Response(TherapySessionSerializer(rows, many=True).data)
+
+
+@api_view(["GET"])
+def therapy_adherence(request):
+    """Adherence and per-modality effectiveness — the patient's progress card."""
+    patient = resolve_patient(request)
+    days = int(request.query_params.get("days", 28))
+    since = timezone.now() - timedelta(days=days)
+    sessions = list(TherapySession.objects.filter(patient=patient, started_at__gte=since))
+
+    prescription = active_prescription(patient)
+    target_minutes = (prescription.daily_minutes_target if prescription else 60) * days
+    actual = sum(s.actual_seconds for s in sessions) / 60
+
+    by_modality: dict[str, dict[str, Any]] = {}
+    for s in sessions:
+        entry = by_modality.setdefault(s.modality, {"sessions": 0, "minutes": 0.0, "relief": [], "completed": 0})
+        entry["sessions"] += 1
+        entry["minutes"] += s.actual_seconds / 60
+        entry["completed"] += 1 if s.completed else 0
+        if s.relief_delta is not None:
+            entry["relief"].append(s.relief_delta)
+
+    for entry in by_modality.values():
+        relief = entry.pop("relief")
+        entry["minutes"] = round(entry["minutes"], 1)
+        entry["mean_relief_vas"] = round(sum(relief) / len(relief), 2) if relief else None
+        entry["relief_n"] = len(relief)
+
+    days_active = len({s.started_at.date() for s in sessions})
+    return Response(
+        {
+            "window_days": days,
+            "target_minutes": target_minutes,
+            "actual_minutes": round(actual, 1),
+            "adherence_pct": round(min(100.0, 100 * actual / target_minutes), 1) if target_minutes else None,
+            "sessions": len(sessions),
+            "days_active": days_active,
+            "days_active_pct": round(100 * days_active / days, 1),
+            "completion_rate": round(100 * sum(1 for s in sessions if s.completed) / len(sessions), 1)
+            if sessions
+            else None,
+            "by_modality": by_modality,
+            "best_modality": max(
+                (k for k, v in by_modality.items() if v["mean_relief_vas"] is not None),
+                key=lambda k: by_modality[k]["mean_relief_vas"],
+                default=None,
+            ),
+        }
+    )
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def therapy_spectrum(request):
+    """Delivered spectrum, computed with the same biquads the browser will use."""
+
+    def num(name, default=None, cast=float):
+        raw = request.query_params.get(name)
+        if raw in (None, "", "null"):
+            return default
+        return cast(raw)
+
+    return Response(
+        analyse_prescription_spectrum(
+            notch_hz=num("notch_hz"),
+            width_octaves=num("width_octaves", 0.5),
+            depth_db=num("depth_db", 40.0),
+            stages=num("stages", 3, int),
+            noise_color=request.query_params.get("noise_color", "pink"),
+            high_cut_hz=num("high_cut_hz", 14000.0),
+            low_cut_hz=num("low_cut_hz", 120.0),
+            tinnitus_hz=num("tinnitus_hz"),
+        )
+    )
+
+
+@api_view(["GET"])
+def therapy_preview(request):
+    """What-if: the plan for a hypothetical pitch match, before committing to it."""
+    patient = resolve_patient(request)
+    pitch_hz = float(request.query_params.get("pitch_hz", 6000))
+    bandwidth = request.query_params.get("bandwidth", "tonal")
+    assessment = latest_complete(patient)
+    base = svc.assessment_dict(assessment) if assessment else {}
+    plan = prescribe(
+        patient=svc.patient_dict(patient),
+        assessment={
+            **base,
+            "pitch_match_hz": pitch_hz,
+            "pitch_match_confidence": 0.9,
+            "octave_confusion": False,
+            "tinnitus_bandwidth": bandwidth,
+        },
+        revision=0,
+    )
+    return Response({"hypothetical": True, "pitch_hz": pitch_hz, "plan": plan})
+
+
+# --------------------------------------------------------------------------- #
+# Diary
+# --------------------------------------------------------------------------- #
+TRIGGER_OPTIONS = [
+    {"key": "loud_noise", "label": "Loud noise exposure", "group": "acoustic"},
+    {"key": "headphones", "label": "Headphone use", "group": "acoustic"},
+    {"key": "quiet_room", "label": "Very quiet environment", "group": "acoustic"},
+    {"key": "poor_sleep", "label": "Poor sleep", "group": "physiological"},
+    {"key": "stress", "label": "Stressful day", "group": "psychological"},
+    {"key": "anxiety", "label": "Anxiety episode", "group": "psychological"},
+    {"key": "caffeine", "label": "Caffeine", "group": "dietary"},
+    {"key": "alcohol", "label": "Alcohol", "group": "dietary"},
+    {"key": "salty_food", "label": "Salty food", "group": "dietary"},
+    {"key": "dehydration", "label": "Dehydration", "group": "physiological"},
+    {"key": "jaw_clenching", "label": "Jaw clenching or grinding", "group": "somatic"},
+    {"key": "neck_tension", "label": "Neck or shoulder tension", "group": "somatic"},
+    {"key": "exercise", "label": "Exercise", "group": "physiological"},
+    {"key": "illness", "label": "Cold, flu or congestion", "group": "physiological"},
+    {"key": "weather", "label": "Weather or pressure change", "group": "environmental"},
+    {"key": "medication_change", "label": "Medication change", "group": "medical"},
+    {"key": "screen_time", "label": "Long screen session", "group": "environmental"},
+    {"key": "menstrual", "label": "Menstrual cycle", "group": "physiological"},
+]
+
+MOOD_OPTIONS = ["very_low", "low", "neutral", "good", "very_good"]
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def diary_options(request):
+    return Response(
+        {
+            "triggers": TRIGGER_OPTIONS,
+            "moods": MOOD_OPTIONS,
+            "pitch_shift": ["higher", "same", "lower", "unsure"],
+            "note": "Triggers are a fixed vocabulary so that within-patient correlation analysis "
+            "remains valid across weeks.",
+        }
+    )
+
+
+@api_view(["GET", "POST"])
+def diary(request):
+    patient = resolve_patient(request)
+
+    if request.method == "POST":
+        serializer = DiarySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        entry_date = data.pop("entry_date", None) or date.today()
+        entry, _ = DiaryEntry.objects.update_or_create(
+            patient=patient, entry_date=entry_date, defaults=data
+        )
+        check_diary_alerts(patient=patient)
+        return Response(DiarySerializer(entry).data, status=status.HTTP_201_CREATED)
+
+    days = int(request.query_params.get("days", 90))
+    since = date.today() - timedelta(days=days)
+    rows = DiaryEntry.objects.filter(patient=patient, entry_date__gte=since).order_by("-entry_date")
+    return Response(DiarySerializer(rows, many=True).data)
+
+
+@api_view(["GET"])
+def diary_today(request):
+    patient = resolve_patient(request)
+    entry = DiaryEntry.objects.filter(patient=patient, entry_date=date.today()).first()
+    return Response(DiarySerializer(entry).data if entry else None)
+
+
+@api_view(["GET"])
+def diary_analytics_view(request):
+    patient = resolve_patient(request)
+    days = int(request.query_params.get("days", 90))
+    since = date.today() - timedelta(days=days)
+    rows = DiaryEntry.objects.filter(patient=patient, entry_date__gte=since).order_by("entry_date")
+    result = diary_analytics(svc.diary_dicts(list(rows)))
+    result["window_days"] = days
+    result["trigger_note"] = (
+        "These are within-patient observational associations from your own diary, not proof of "
+        "causation. A trigger needs at least three exposed and three unexposed days before it is "
+        "reported at all."
+    )
+    return Response(result)
+
+
+@api_view(["GET", "POST"])
+def diary_reminders(request):
+    patient = resolve_patient(request)
+    if request.method == "POST":
+        serializer = MedicationReminderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reminder = MedicationReminder.objects.create(patient=patient, **serializer.validated_data)
+        return Response(MedicationReminderSerializer(reminder).data, status=status.HTTP_201_CREATED)
+    rows = MedicationReminder.objects.filter(patient=patient).order_by("created_at")
+    return Response(MedicationReminderSerializer(rows, many=True).data)
+
+
+@api_view(["DELETE"])
+def diary_reminder_detail(request, reminder_id: int):
+    patient = resolve_patient(request)
+    MedicationReminder.objects.filter(pk=reminder_id, patient=patient).update(active=False)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --------------------------------------------------------------------------- #
+# Chat
+# --------------------------------------------------------------------------- #
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def chat_meta(request):
+    configured = bool(dj_settings.ANTHROPIC_API_KEY)
+    return Response(
+        {
+            "languages": [{"code": k, **v} for k, v in LANGUAGES.items()],
+            "education_topics": EDUCATION_TOPICS,
+            "crisis_resources": CRISIS_RESOURCES,
+            "engine": "claude+rules" if configured else "rules",
+            "engine_note": (
+                "Claude is configured; safety routing still runs deterministically before any model call."
+                if configured
+                else "Running the built-in offline engine. Set ECHOSENSE_ANTHROPIC_API_KEY to enable Claude."
+            ),
+            "disclaimer": "This assistant provides education and support. It does not diagnose, does not "
+            "prescribe, and does not replace your audiologist. In an emergency, contact emergency services.",
+        }
+    )
+
+
+def build_chat_context(patient: Patient) -> dict[str, Any]:
+    """Assemble the record the assistant is allowed to reference."""
+    assessment = latest_complete(patient)
+    prescription = active_prescription(patient)
+    appointment = (
+        Appointment.objects.filter(patient=patient, status="scheduled").order_by("scheduled_for").first()
+    )
+    entries = DiaryEntry.objects.filter(
+        patient=patient, entry_date__gte=date.today() - timedelta(days=90)
+    ).order_by("entry_date")
+
+    correlations = trigger_correlation(
+        [{"ringing_intensity": e.ringing_intensity, "triggers": e.triggers or []} for e in entries]
+    )
+    ctx: dict[str, Any] = {
+        "full_name": patient.user.full_name,
+        "age": patient.age,
+        "duration_months": patient.duration_months,
+        "hyperacusis": patient.hyperacusis,
+        "medications": patient.medications or [],
+        "top_triggers": [
+            c["trigger"] for c in correlations if c["direction"] == "worse" and c["strength"] != "none"
+        ],
+        "next_appointment": appointment.scheduled_for.strftime("%d %B %Y at %H:%M") if appointment else None,
+    }
+    if assessment:
+        mask = maskability(assessment.mml_db_sl, assessment.loudness_match_db_sl)
+        ri = classify_residual_inhibition(assessment.ri_depth_pct, assessment.ri_duration_s)
+        tri = (assessment.derived or {}).get("tri") or {}
+        ctx.update(
+            {
+                "pitch_match_hz": assessment.pitch_match_hz,
+                "loudness_match_db_sl": assessment.loudness_match_db_sl,
+                "mml_db_sl": assessment.mml_db_sl,
+                "maskability_category": mask.get("category"),
+                "ri_category": ri.get("category"),
+                "thi_score": assessment.thi_score,
+                "thi_grade": assessment.thi_grade,
+                "psqi_score": assessment.psqi_score,
+                "pss10_score": assessment.pss10_score,
+                "gad7_score": assessment.gad7_score,
+                "who_grade": assessment.hearing_grade,
+                "tri_score": tri.get("score"),
+                "tri_band": tri.get("band"),
+            }
+        )
+    if prescription:
+        ctx["program"] = prescription.program or []
+        ctx["daily_minutes_target"] = prescription.daily_minutes_target
+    return ctx
+
+
+@api_view(["POST"])
+def chat_send(request):
+    patient = resolve_patient(request)
+    serializer = ChatRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    message = serializer.validated_data["message"]
+    locale = serializer.validated_data.get("locale") or patient.user.locale
+
+    history = list(ChatMessage.objects.filter(patient=patient).order_by("-created_at")[:12])[::-1]
+    result = chat_respond(
+        message=message,
+        patient_context=build_chat_context(patient),
+        locale=locale,
+        history=[{"role": m.role, "content": m.content} for m in history],
+    )
+
+    ChatMessage.objects.create(
+        patient=patient,
+        role="user",
+        content=message,
+        locale=result["locale"],
+        intent=result["intent"],
+        safety_flag=result.get("safety_flag") or "",
+    )
+    ChatMessage.objects.create(
+        patient=patient,
+        role="assistant",
+        content=result["reply"],
+        locale=result["locale"],
+        intent=result["intent"],
+        engine=result["engine"],
+    )
+
+    # A safety flag in a chat turn raises a clinician alert immediately. This is the
+    # one place a conversational feature must not stay conversational.
+    if result.get("escalate"):
+        critical = result.get("safety_flag") == "self_harm_risk"
+        Alert.objects.create(
+            patient=patient,
+            severity="critical",
+            kind=f"chat:{result.get('safety_flag')}",
+            title="Safety disclosure in counselling chat"
+            if critical
+            else "Possible otological red flag reported in chat",
+            detail=(result.get("escalation_reason", "") or "")
+            + " The patient was shown crisis resources and advised to seek urgent human care. "
+            "Contact required.",
+            evidence={
+                "intent": result["intent"],
+                "matched_patterns": result.get("matched_patterns", []),
+                "source": "counselling_chat",
+            },
+        )
+
+    return Response(
+        {
+            "reply": result["reply"],
+            "intent": result["intent"],
+            "confidence": result["confidence"],
+            "locale": result["locale"],
+            "engine": result["engine"],
+            "safety_flag": result.get("safety_flag"),
+            "escalate": bool(result.get("escalate")),
+            "suggestions": result.get("suggestions", []),
+            "distortions": result.get("distortions", []),
+            "crisis_resources": result.get("crisis_resources", []),
+            "note": result.get("note"),
+        }
+    )
+
+
+@api_view(["GET", "DELETE"])
+def chat_history(request):
+    patient = resolve_patient(request)
+
+    if request.method == "DELETE":
+        # Safety-flagged turns are retained: the clinical record of a disclosure is
+        # not the patient's to erase.
+        ChatMessage.objects.filter(patient=patient).filter(Q(safety_flag="") | Q(safety_flag__isnull=True)).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    limit = int(request.query_params.get("limit", 60))
+    rows = list(ChatMessage.objects.filter(patient=patient).order_by("-created_at")[:limit])[::-1]
+    return Response(
+        {
+            "messages": [
+                {
+                    "id": m.id,
+                    "role": m.role,
+                    "content": m.content,
+                    "created_at": m.created_at,
+                    "intent": m.intent,
+                    "locale": m.locale,
+                    "engine": m.engine,
+                    "safety_flag": m.safety_flag or None,
+                }
+                for m in rows
+            ]
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Clinician
+# --------------------------------------------------------------------------- #
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def caseload(request):
+    """The whole caseload, triage-ranked — safety first by design."""
+    rows: list[dict[str, Any]] = []
+    today = date.today()
+
+    for patient in visible_patients(request.user):
+        assessments_qs = list(
+            Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE).order_by(
+                "-created_at"
+            )[:2]
+        )
+        latest = assessments_qs[0] if assessments_qs else None
+        previous = assessments_qs[1] if len(assessments_qs) > 1 else None
+        prediction = Prediction.objects.filter(assessment=latest).first() if latest else None
+
+        entries = list(
+            DiaryEntry.objects.filter(patient=patient, entry_date__gte=today - timedelta(days=14)).order_by(
+                "entry_date"
+            )
+        )
+        intensities = [e.ringing_intensity for e in entries if e.ringing_intensity is not None]
+        trend = None
+        if len(intensities) >= 5:
+            n = len(intensities)
+            xs = list(range(n))
+            mx, my = sum(xs) / n, sum(intensities) / n
+            denom = sum((x - mx) ** 2 for x in xs)
+            if denom:
+                trend = round(sum((x - mx) * (y - my) for x, y in zip(xs, intensities)) / denom * 7, 2)
+
+        sessions = TherapySession.objects.filter(
+            patient=patient, started_at__gte=timezone.now() - timedelta(days=28)
+        )
+        prescription = active_prescription(patient)
+        target = (prescription.daily_minutes_target if prescription else 60) * 28
+        actual = sum(s.actual_seconds for s in sessions) / 60
+        adherence = round(min(100.0, 100 * actual / target), 1) if target else None
+
+        open_alerts = list(Alert.objects.filter(patient=patient, acknowledged_at__isnull=True))
+        order = {"emergency": 3, "urgent": 2, "soon": 1, "routine": 0}
+        highest = max((a.urgency for a in open_alerts), key=lambda u: order.get(u, 0), default="routine")
+
+        appointment = (
+            Appointment.objects.filter(patient=patient, status="scheduled").order_by("scheduled_for").first()
+        )
+        tri = (latest.derived or {}).get("tri") if latest else None
+
+        payload = {
+            "patient_id": patient.id,
+            "mrn": patient.mrn,
+            "full_name": patient.user.full_name,
+            "age": patient.age,
+            "laterality": patient.laterality or None,
+            "duration_months": patient.duration_months,
+            "last_assessment": latest.created_at if latest else None,
+            "thi_score": latest.thi_score if latest else None,
+            "thi_grade": latest.thi_grade if latest else None,
+            "thi_change": (
+                latest.thi_score - previous.thi_score
+                if latest and previous and latest.thi_score is not None and previous.thi_score is not None
+                else None
+            ),
+            "tri_score": (tri or {}).get("score"),
+            "tri_band": (tri or {}).get("band"),
+            "worsening_risk": prediction.worsening_risk if prediction else None,
+            "risk_band": prediction.risk_band if prediction else None,
+            "adherence_pct": adherence,
+            "diary_days_14": len(entries),
+            "diary_mean_14": round(sum(intensities) / len(intensities), 2) if intensities else None,
+            "diary_trend": trend,
+            "open_alerts": len(open_alerts),
+            "highest_urgency": highest,
+            "next_appointment": appointment.scheduled_for if appointment else None,
+        }
+        score, reasons = triage_score(payload)
+        rows.append({**payload, "triage_score": score, "triage_reasons": reasons})
+
+    rows.sort(key=lambda r: -r["triage_score"])
+    return Response(rows)
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def patient_overview(request, patient_id: int):
+    """Everything about one patient on one screen, including the trajectory."""
+    patient = Patient.objects.select_related("user").filter(pk=patient_id).first()
+    if patient is None:
+        return Response({"detail": "Patient not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, patient)
+
+    assessments_qs = list(
+        Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE).order_by("created_at")
+    )
+    trajectory = [
+        {
+            "assessment_id": a.id,
+            "date": a.created_at.date().isoformat(),
+            "thi": a.thi_score,
+            "thi_grade": a.thi_grade,
+            "tri": ((a.derived or {}).get("tri") or {}).get("score"),
+            "psqi": a.psqi_score,
+            "gad7": a.gad7_score,
+            "pss10": a.pss10_score,
+            "vas_loudness": a.vas_loudness,
+            "vas_annoyance": a.vas_annoyance,
+            "pitch_hz": a.pitch_match_hz,
+            "mml_db_sl": a.mml_db_sl,
+            "pta_better": min([v for v in (a.pta_left, a.pta_right) if v is not None], default=None),
+        }
+        for a in assessments_qs
+    ]
+
+    thi_values = [t["thi"] for t in trajectory if t["thi"] is not None]
+    change = None
+    if len(thi_values) >= 2:
+        delta = thi_values[-1] - thi_values[0]
+        change = {
+            "baseline": thi_values[0],
+            "current": thi_values[-1],
+            "delta": delta,
+            "direction": "improved" if delta <= -7 else "worsened" if delta >= 7 else "stable",
+            "clinically_significant": abs(delta) >= 7,
+            "note": "A change of 7 points or more on the THI is the accepted minimum clinically "
+            "important difference.",
+        }
+
+    return Response(
+        {
+            "patient": {
+                **PatientSerializer(patient).data,
+                "etiology_notes": patient.etiology_notes,
+            },
+            "trajectory": trajectory,
+            "thi_change": change,
+            "assessment_count": len(assessments_qs),
+            "latest_assessment_id": assessments_qs[-1].id if assessments_qs else None,
+            "prescriptions": [
+                {
+                    "id": p.id,
+                    "revision": p.revision,
+                    "active": p.active,
+                    "created_at": p.created_at,
+                    "daily_minutes_target": p.daily_minutes_target,
+                    "generated_by": p.generated_by,
+                    "approved_by_id": p.approved_by_id,
+                    "blocks": len(p.program or []),
+                    "rationale": p.rationale or [],
+                    "review_after_days": p.review_after_days,
+                }
+                for p in TherapyPrescription.objects.filter(patient=patient).order_by("-revision")
+            ],
+            "alerts": [
+                {
+                    "id": a.id,
+                    "created_at": a.created_at,
+                    "severity": a.severity,
+                    "kind": a.kind,
+                    "title": a.title,
+                    "detail": a.detail,
+                    "evidence": a.evidence,
+                    "acknowledged_at": a.acknowledged_at,
+                }
+                for a in Alert.objects.filter(patient=patient).order_by("-created_at")
+            ],
+            "notes": ClinicalNoteSerializer(
+                ClinicalNote.objects.filter(patient=patient).order_by("-created_at"), many=True
+            ).data,
+        }
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def alerts(request):
+    patient_ids = list(visible_patients(request.user).values_list("id", flat=True))
+    if not patient_ids:
+        return Response([])
+    queryset = Alert.objects.filter(patient_id__in=patient_ids).select_related("patient__user")
+    if request.query_params.get("unacknowledged_only", "true") != "false":
+        queryset = queryset.filter(acknowledged_at__isnull=True)
+    severity_rank = {"critical": 0, "warning": 1, "info": 2}
+    rows = sorted(
+        queryset[: int(request.query_params.get("limit", 100))],
+        key=lambda a: (severity_rank.get(a.severity, 3), -a.created_at.timestamp()),
+    )
+    return Response(AlertSerializer(rows, many=True).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsClinician])
+def alert_acknowledge(request, alert_id: int):
+    alert = Alert.objects.select_related("patient__user").filter(pk=alert_id).first()
+    if alert is None:
+        return Response({"detail": "Alert not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, alert.patient)
+    alert.acknowledged_at = timezone.now()
+    alert.acknowledged_by = request.user
+    alert.save(update_fields=["acknowledged_at", "acknowledged_by"])
+    audit(request, "alert.acknowledge", "alert", alert.id)
+    return Response(AlertSerializer(alert).data)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsClinician])
+def appointments(request):
+    if request.method == "POST":
+        serializer = AppointmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        patient = Patient.objects.filter(pk=request.data.get("patient_id")).first()
+        if patient is None:
+            return Response({"detail": "Patient not found."}, status=status.HTTP_404_NOT_FOUND)
+        assert_clinician_access(request.user, patient)
+        appointment = Appointment.objects.create(
+            patient=patient,
+            clinician=request.user,
+            **{k: v for k, v in serializer.validated_data.items() if k != "patient_id"},
+        )
+        audit(request, "appointment.create", "appointment", appointment.id, patient_id=patient.id)
+        return Response(AppointmentSerializer(appointment).data, status=status.HTTP_201_CREATED)
+
+    queryset = Appointment.objects.filter(clinician=request.user).select_related("patient__user")
+    if request.query_params.get("upcoming_only", "true") != "false":
+        queryset = queryset.filter(scheduled_for__gte=timezone.now())
+    return Response(AppointmentSerializer(queryset.order_by("scheduled_for"), many=True).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsClinician])
+def clinical_notes(request):
+    serializer = ClinicalNoteSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    patient = Patient.objects.filter(pk=serializer.validated_data["patient_id"]).first()
+    if patient is None:
+        return Response({"detail": "Patient not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, patient)
+    note = ClinicalNote.objects.create(
+        patient=patient,
+        clinician=request.user,
+        body=serializer.validated_data["body"],
+        icd11_codes=serializer.validated_data.get("icd11_codes", []),
+        ai_draft=serializer.validated_data.get("ai_draft", False),
+    )
+    audit(request, "note.create", "note", note.id, patient_id=patient.id)
+    return Response(ClinicalNoteSerializer(note).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@permission_classes([IsClinician])
+def patient_assign(request, patient_id: int):
+    patient = Patient.objects.filter(pk=patient_id).first()
+    if patient is None:
+        return Response({"detail": "Patient not found."}, status=status.HTTP_404_NOT_FOUND)
+    patient.clinician = request.user
+    patient.save(update_fields=["clinician"])
+    audit(request, "patient.assign", "patient", patient.id)
+    return Response({"patient_id": patient.id, "clinician_id": request.user.id})
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def cohort(request):
+    """Service-level analytics. Only consented patients enter the distributions."""
+    patients = list(visible_patients(request.user))
+    if not patients:
+        return Response({"n_patients": 0})
+
+    latest_ids = [
+        Assessment.objects.filter(patient=p, status=AssessmentStatus.COMPLETE)
+        .order_by("-created_at")
+        .values_list("id", flat=True)
+        .first()
+        for p in patients
+    ]
+    assessments_qs = list(Assessment.objects.filter(id__in=[i for i in latest_ids if i]))
+    consented = {p.id for p in patients if p.consent_research}
+    research = [a for a in assessments_qs if a.patient_id in consented]
+
+    def dist(values, bins):
+        return [{"label": label, "count": sum(1 for v in values if lo <= v < hi)} for lo, hi, label in bins]
+
+    thi = [a.thi_score for a in research if a.thi_score is not None]
+    pitches = [a.pitch_match_hz for a in research if a.pitch_match_hz]
+    ptas = [
+        min([v for v in (a.pta_left, a.pta_right) if v is not None], default=None) for a in research
+    ]
+    ptas = [p for p in ptas if p is not None]
+    ages = [p.age for p in patients if p.age]
+
+    return Response(
+        {
+            "n_patients": len(patients),
+            "n_assessed": len(assessments_qs),
+            "n_consented_research": len(consented),
+            "open_alerts": Alert.objects.filter(
+                patient_id__in=[p.id for p in patients], acknowledged_at__isnull=True
+            ).count(),
+            "mean_age": round(sum(ages) / len(ages), 1) if ages else None,
+            "thi": {
+                "n": len(thi),
+                "mean": round(sum(thi) / len(thi), 1) if thi else None,
+                "distribution": dist(
+                    thi,
+                    [(0, 17, "Slight"), (17, 37, "Mild"), (37, 57, "Moderate"), (57, 77, "Severe"), (77, 101, "Catastrophic")],
+                ),
+            },
+            "pitch_hz": {
+                "n": len(pitches),
+                "median": sorted(pitches)[len(pitches) // 2] if pitches else None,
+                "distribution": dist(
+                    pitches,
+                    [(0, 1000, "<1 kHz"), (1000, 2000, "1-2 kHz"), (2000, 4000, "2-4 kHz"), (4000, 8000, "4-8 kHz"), (8000, 30000, ">8 kHz")],
+                ),
+            },
+            "hearing": {
+                "n": len(ptas),
+                "distribution": dist(
+                    ptas,
+                    [(-10, 20, "Normal"), (20, 35, "Mild"), (35, 50, "Moderate"), (50, 65, "Mod-severe"), (65, 200, "Severe+")],
+                ),
+            },
+            "research_note": "Distributions are drawn only from patients who gave research consent "
+            f"({len(consented)}/{len(patients)}). Operational counts cover the full caseload.",
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Reports
+# --------------------------------------------------------------------------- #
+def _resolve_report_assessment(request, patient: Patient) -> Assessment | None:
+    raw = request.query_params.get("assessment_id")
+    if raw:
+        return _load_assessment(patient, int(raw))
+    return latest_complete(patient)
+
+
+@api_view(["GET"])
+def report_clinical(request):
+    patient = resolve_patient(request)
+    assessment = _resolve_report_assessment(request, patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment to report on."}, status=status.HTTP_404_NOT_FOUND)
+
+    result = run_analysis(patient, assessment)
+    prescription = active_prescription(patient)
+    prediction = result.get("prediction") or {}
+    ctx = patient_context(patient)
+
+    audit(request, "report.generate", "assessment", assessment.id, kind="clinical")
+    return Response(
+        {
+            "meta": {
+                "title": "Tinnitus Assessment and Rehabilitation Report",
+                "generated_at": timezone.now().isoformat(timespec="seconds"),
+                "generated_by": request.user.full_name,
+                "platform": "EchoSense AI",
+                "model_version": prediction.get("model_version"),
+                "assessment_id": assessment.id,
+                "assessment_date": assessment.created_at.isoformat(),
+                "status": "AI-generated draft — requires clinician verification and signature.",
+            },
+            "patient": {
+                "mrn": patient.mrn,
+                "name": patient.user.full_name,
+                "age": patient.age,
+                "sex": patient.sex,
+                "date_of_birth": patient.date_of_birth,
+                "onset": patient.onset_date,
+                "duration_months": patient.duration_months,
+            },
+            "presenting_complaint": {
+                "character": patient.tinnitus_character,
+                "laterality": patient.laterality or None,
+                "pulsatile": patient.pulsatile,
+                "somatic_modulation": patient.somatic_modulation,
+                "hyperacusis": patient.hyperacusis,
+                "noise_exposure_years": patient.noise_exposure_years,
+                "comorbidities": patient.comorbidities or [],
+                "medications": patient.medications or [],
+                "history_notes": patient.etiology_notes,
+            },
+            "summary": result["summary"],
+            "audiometry": {
+                **result["audiogram"],
+                "raw": assessment.audiogram,
+                "device_profile": assessment.device_profile,
+                "plan": result.get("audiometry_plan"),
+            },
+            "psychoacoustics": {
+                "pitch_match_hz": assessment.pitch_match_hz,
+                "pitch_match_ear": assessment.pitch_match_ear or None,
+                "pitch_match_confidence": assessment.pitch_match_confidence,
+                "octave_confusion": assessment.octave_confusion,
+                "loudness_match_db_sl": assessment.loudness_match_db_sl,
+                "mml_db_sl": assessment.mml_db_sl,
+                "maskability": result["derived"].get("maskability"),
+                "residual_inhibition": result["derived"].get("residual_inhibition"),
+                "bandwidth": assessment.tinnitus_bandwidth or None,
+                "ldl_left": assessment.ldl_left,
+                "ldl_right": assessment.ldl_right,
+                "performed": bool(assessment.pitch_match_hz),
+                "note": "Psychoacoustic testing is optional per AAO-HNSF guidance and is offered "
+                "because it is what makes a therapy notch possible.",
+            },
+            "questionnaires": result["scores"],
+            "stepped_screening": {
+                "escalations": result.get("escalations", []),
+                "protocol": STEPPED_PROTOCOL,
+            },
+            "composite_indices": {"tri": result["derived"].get("tri")},
+            "predictions": {
+                "outputs": prediction.get("outputs", {}),
+                "intervals": prediction.get("intervals", {}),
+                "narratives": prediction.get("narratives", {}),
+                "explanations": prediction.get("explanations", {}),
+                "consistency_checks": prediction.get("consistency_checks", []),
+                "features_measured": prediction.get("features_measured"),
+                "features_total": prediction.get("features_total"),
+                "unavailable_reason": result.get("prediction_error"),
+            },
+            "safety": result["red_flags"],
+            "coding": {"icd11": result["icd11"], "disclaimer": result["coding_disclaimer"]},
+            "management_plan": {
+                "strategy": (result.get("therapy") or {}).get("strategy"),
+                "daily_minutes_target": prescription.daily_minutes_target if prescription else None,
+                "review_after_days": prescription.review_after_days if prescription else None,
+                "program": prescription.program if prescription else (result.get("therapy") or {}).get("program"),
+                "rationale": prescription.rationale if prescription else (result.get("therapy") or {}).get("rationale"),
+                "guardrails": prescription.guardrails if prescription else (result.get("therapy") or {}).get("guardrails"),
+                "revision": prescription.revision if prescription else None,
+                "approved": bool(prescription and prescription.approved_by_id),
+            },
+            "monitoring": {
+                "diary_entries": len(ctx["diary"]),
+                "therapy_sessions": len(ctx["sessions"]),
+                "adherence_pct": svc.adherence_from_sessions(ctx["sessions"]),
+            },
+            "disclaimer": (
+                "This report was produced by an AI-assisted clinical decision support system. All findings, "
+                "codes and recommendations require verification by a qualified audiologist before they are "
+                "acted upon or entered into the permanent record. The predictive outputs are estimates from "
+                "models trained on simulated data and have not been prospectively validated."
+            ),
+        }
+    )
+
+
+@api_view(["GET"])
+def report_fhir(request):
+    patient = resolve_patient(request)
+    assessment = _resolve_report_assessment(request, patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment to export."}, status=status.HTTP_404_NOT_FOUND)
+
+    result = run_analysis(patient, assessment, include_therapy=False)
+    prescription = active_prescription(patient)
+    prediction = result.get("prediction") or {}
+
+    bundle = build_fhir_bundle(
+        patient={
+            "id": patient.id,
+            "mrn": patient.mrn,
+            "full_name": patient.user.full_name,
+            "sex": patient.sex,
+            "date_of_birth": patient.date_of_birth,
+        },
+        assessment={**svc.assessment_dict(assessment), "derived": {"tri": result["derived"].get("tri")}},
+        prediction={
+            "model_version": prediction.get("model_version"),
+            "worsening_risk": prediction.get("outputs", {}).get("worsening_risk"),
+            "explanations": {k: v.get("drivers", []) for k, v in prediction.get("explanations", {}).items()},
+        }
+        if prediction
+        else None,
+        prescription={
+            "id": prescription.id,
+            "active": prescription.active,
+            "created_at": prescription.created_at,
+            "program": prescription.program,
+            "rationale": prescription.rationale,
+        }
+        if prescription
+        else None,
+        icd11=result["icd11"],
+    )
+    audit(request, "report.fhir", "assessment", assessment.id)
+    return Response(bundle)
+
+
+@api_view(["GET"])
+def report_diary_csv(request):
+    patient = resolve_patient(request)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["date", "ringing_intensity", "annoyance", "stress_level", "mood", "sleep_hours", "sleep_quality",
+         "therapy_minutes", "medication_taken", "caffeine_units", "alcohol_units",
+         "noise_exposure_minutes", "pitch_shift", "triggers", "notes"]
+    )
+    for r in DiaryEntry.objects.filter(patient=patient).order_by("entry_date"):
+        writer.writerow(
+            [r.entry_date, r.ringing_intensity, r.annoyance, r.stress_level, r.mood, r.sleep_hours,
+             r.sleep_quality, r.therapy_minutes, r.medication_taken, r.caffeine_units, r.alcohol_units,
+             r.noise_exposure_minutes, r.pitch_shift, "|".join(map(str, r.triggers or [])),
+             (r.notes or "").replace("\n", " ")]
+        )
+    response = HttpResponse(buffer.getvalue(), content_type="text/csv")
+    response["Content-Disposition"] = f'attachment; filename="echosense-diary-{patient.mrn}.csv"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def report_research_extract(request):
+    """De-identified cohort extract.
+
+    Three safeguards, none optional: consent-gated inclusion, a salted one-way
+    pseudonym in place of the MRN, and age banded into five-year groups — because
+    an exact age plus a rare audiometric profile is re-identifying in a small cohort.
+    """
+    patients = [p for p in Patient.objects.select_related("user") if p.consent_research]
+    salt = "echosense-research-extract-v1"
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["pseudonym", "age_band", "sex", "duration_months", "laterality", "pulsatile", "hyperacusis",
+         "somatic_modulation", "noise_exposure_years", "pta_better", "pta_worse", "hf_pta_worse",
+         "who_grade", "notch_hz", "pitch_match_hz", "bandwidth", "loudness_db_sl", "mml_db_sl",
+         "ri_depth_pct", "ri_category", "thi_score", "thi_grade", "vas_loudness", "vas_annoyance",
+         "psqi_score", "pss10_score", "gad7_score", "gad2_score", "pss4_score", "phq2_score",
+         "tri_score", "assessment_index", "days_from_first_assessment"]
+    )
+
+    rows = 0
+    for patient in patients:
+        pseudonym = hashlib.sha256(f"{salt}:{patient.mrn}".encode()).hexdigest()[:16]
+        age_band = f"{(patient.age // 5) * 5}-{(patient.age // 5) * 5 + 4}" if patient.age else ""
+        assessments_qs = list(
+            Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE).order_by("created_at")
+        )
+        if not assessments_qs:
+            continue
+        first = assessments_qs[0].created_at
+        for index, a in enumerate(assessments_qs):
+            ptas = [v for v in (a.pta_left, a.pta_right) if v is not None]
+            hf = [v for v in (a.hf_pta_left, a.hf_pta_right) if v is not None]
+            writer.writerow(
+                [pseudonym, age_band, patient.sex, patient.duration_months, patient.laterality,
+                 int(patient.pulsatile), int(patient.hyperacusis), int(patient.somatic_modulation),
+                 patient.noise_exposure_years, min(ptas) if ptas else "", max(ptas) if ptas else "",
+                 max(hf) if hf else "", a.hearing_grade, a.audiometric_notch_hz or "",
+                 a.pitch_match_hz or "", a.tinnitus_bandwidth, a.loudness_match_db_sl or "",
+                 a.mml_db_sl or "", a.ri_depth_pct or "", a.ri_category, a.thi_score or "", a.thi_grade,
+                 a.vas_loudness or "", a.vas_annoyance or "", a.psqi_score or "", a.pss10_score or "",
+                 a.gad7_score or "", a.gad2_score or "", a.pss4_score or "", a.phq2_score or "",
+                 ((a.derived or {}).get("tri") or {}).get("score", ""), index, (a.created_at - first).days]
+            )
+            rows += 1
+
+    audit(request, "report.research_extract", patients=len(patients), rows=rows)
+    response = HttpResponse(buffer.getvalue(), content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="echosense-research-extract.csv"'
+    response["X-Consented-Patients"] = str(len(patients))
+    response["X-Rows"] = str(rows)
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def report_note_draft(request):
+    """Draft a SOAP note for the clinician to edit and sign."""
+    patient = resolve_patient(request)
+    assessment = _resolve_report_assessment(request, patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment."}, status=status.HTTP_404_NOT_FOUND)
+
+    result = run_analysis(patient, assessment)
+    summary = result["summary"]
+    prescription = active_prescription(patient)
+    diary = patient_context(patient)["diary"]
+
+    subjective = [
+        summary["headline"],
+        f"Reported character: {patient.tinnitus_character or 'not specified'}, "
+        f"{patient.laterality or 'bilateral'}.",
+    ]
+    if assessment.vas_loudness is not None:
+        subjective.append(
+            f"VAS loudness {assessment.vas_loudness}/10, annoyance {assessment.vas_annoyance}/10, "
+            f"awareness {assessment.vas_awareness}/10, sleep interference "
+            f"{assessment.vas_sleep_interference}/10."
+        )
+    intensities = [d["ringing_intensity"] for d in diary if d.get("ringing_intensity") is not None]
+    if intensities:
+        subjective.append(
+            f"Diary: {len(intensities)} entries, mean intensity {sum(intensities) / len(intensities):.1f}/10."
+        )
+
+    plan_lines = list(summary["actions"])
+    if prescription:
+        plan_lines.append(
+            f"Acoustic programme revision {prescription.revision}: "
+            + "; ".join(
+                f"{b.get('title')} {b.get('minutes')} min ({str(b.get('schedule', '')).replace('_', ' ')})"
+                for b in (prescription.program or [])[:6]
+            )
+        )
+    for escalation in result.get("escalations", []):
+        plan_lines.append(f"Administer {escalation['instrument'].upper()} — {escalation['because']}.")
+    plan_lines.append(
+        f"Review in {prescription.review_after_days if prescription else 28} days with repeat THI and diary review."
+    )
+
+    return Response(
+        {
+            "format": "SOAP",
+            "subjective": "\n".join(subjective),
+            "objective": "\n".join(summary["findings"]),
+            "assessment": "\n".join(
+                f"{c['title']} ({c['code']})" + (" [verify code]" if c.get("verify") else "")
+                for c in result["icd11"]
+            ),
+            "plan": "\n".join(f"- {line}" for line in plan_lines),
+            "icd11_codes": result["icd11"],
+            "ai_draft": True,
+            "note": "Draft only. Edit and sign before filing; verify all codes marked [verify].",
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# ML
+# --------------------------------------------------------------------------- #
+_RETRAIN_STATE: dict[str, Any] = {"running": False, "last_result": None, "last_error": None}
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def model_card(request):
+    path = dj_settings.ARTIFACTS_DIR / "model_card.json"
+    if not path.exists():
+        return Response(
+            {"detail": "Models have not been trained. Run `python manage.py train_models`."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["features"] = FEATURES
+    card["targets_spec"] = TARGETS
+    return Response(card)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def ml_status(request):
+    try:
+        bundle = load_bundle()
+    except ModelsUnavailable as exc:
+        return Response({"available": False, "detail": str(exc), "retrain": _RETRAIN_STATE})
+    return Response(
+        {
+            "available": True,
+            "model_version": bundle.get("model_version"),
+            "trained_at": bundle.get("trained_at"),
+            "targets": list(bundle.get("models", {}).keys()),
+            "n_features": len(bundle.get("all_feature_keys", [])),
+            "background_rows": int(bundle["background_full"].shape[0]),
+            "retrain": _RETRAIN_STATE,
+        }
+    )
+
+
+def _run_training(n: int, seed: int) -> None:
+    from ml.train import train_all
+
+    _RETRAIN_STATE.update({"running": True, "last_error": None})
+    try:
+        card = train_all(n=n, seed=seed, verbose=False)
+        clear_cache()
+        _RETRAIN_STATE["last_result"] = {
+            "model_version": card["model_version"],
+            "trained_at": card["trained_at"],
+            "training_seconds": card["training_seconds"],
+        }
+    except Exception as exc:
+        _RETRAIN_STATE["last_error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        _RETRAIN_STATE["running"] = False
+
+
+@api_view(["POST"])
+@permission_classes([IsClinician])
+def ml_retrain(request):
+    """Re-fit the ensemble and hot-swap it without restarting the server."""
+    if _RETRAIN_STATE["running"]:
+        return Response({"detail": "A retraining job is already running."}, status=status.HTTP_409_CONFLICT)
+    n = int(request.query_params.get("n", 6000))
+    seed = int(request.query_params.get("seed", 20260730))
+    audit(request, "ml.retrain", n=n, seed=seed)
+    threading.Thread(target=_run_training, args=(n, seed), daemon=True).start()
+    return Response(
+        {
+            "started": True,
+            "cohort_size": n,
+            "note": "Training runs in the background. Poll GET /api/ml/status for completion.",
+        }
+    )
+
+
+@api_view(["GET"])
+def ml_predict(request):
+    patient = resolve_patient(request)
+    assessment = _resolve_report_assessment(request, patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment to score."}, status=status.HTTP_404_NOT_FOUND)
+    ctx = patient_context(patient)
+    try:
+        return Response(
+            predict_all(
+                patient=ctx["patient"],
+                assessment=svc.assessment_dict(assessment),
+                diary=ctx["diary"],
+                adherence_pct=svc.adherence_from_sessions(ctx["sessions"]),
+            )
+        )
+    except ModelsUnavailable as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+@api_view(["POST"])
+def ml_what_if(request):
+    """Counterfactual: which modifiable factor actually moves the prediction?"""
+    patient = resolve_patient(request)
+    assessment = _resolve_report_assessment(request, patient)
+    if assessment is None:
+        return Response({"detail": "No completed assessment to score."}, status=status.HTTP_404_NOT_FOUND)
+
+    overrides = WhatIfSerializer().to_internal_value(
+        {k: v for k, v in request.data.items() if k != "patient_id"}
+    )
+    ctx = patient_context(patient)
+    base = svc.assessment_dict(assessment)
+    try:
+        before = predict_all(patient=ctx["patient"], assessment=base, diary=ctx["diary"], explain=False)
+        after = predict_all(
+            patient=ctx["patient"], assessment={**base, **overrides}, diary=ctx["diary"], explain=False
+        )
+    except ModelsUnavailable as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    deltas = {
+        key: round(float(value) - float(before["outputs"][key]), 4)
+        for key, value in after["outputs"].items()
+        if isinstance(value, (int, float)) and isinstance(before["outputs"].get(key), (int, float))
+    }
+    return Response(
+        {
+            "overrides": overrides,
+            "before": before["outputs"],
+            "after": after["outputs"],
+            "deltas": deltas,
+            "note": "Counterfactual estimate under the fitted model. It shows the model's sensitivity "
+            "to each factor, not a guaranteed treatment effect.",
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Meta
+# --------------------------------------------------------------------------- #
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def health(request):
+    try:
+        bundle = load_bundle()
+        models = {
+            "available": True,
+            "version": bundle.get("model_version"),
+            "trained_at": bundle.get("trained_at"),
+        }
+    except ModelsUnavailable:
+        models = {"available": False, "detail": "Run python manage.py train_models"}
+
+    return Response(
+        {
+            "status": "ok",
+            "app": dj_settings.APP_NAME,
+            "api_version": dj_settings.API_VERSION,
+            "framework": "Django + Django REST Framework",
+            "database": dj_settings.DATABASES["default"]["ENGINE"].rsplit(".", 1)[-1],
+            "models": models,
+            "chat_engine": "claude+rules" if dj_settings.ANTHROPIC_API_KEY else "rules",
+        }
+    )
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def index(request):
+    return Response(
+        {
+            "name": dj_settings.APP_NAME,
+            "version": dj_settings.API_VERSION,
+            "framework": "Django REST Framework",
+            "health": "/api/health",
+            "modules": [
+                "AI-assisted assessment (adaptive audiometry, optional psychoacoustics, stepped screening)",
+                "Predictive engine with per-patient Shapley explanations",
+                "Personalised sound therapy generator with spectral verification",
+                "Multilingual counselling assistant with crisis escalation",
+                "Daily symptom monitoring with trigger correlation",
+                "Interactive 3D ear model education content",
+                "Clinician dashboard with safety-first triage",
+                "HL7 FHIR R4 export and ICD-11 coding assistance",
+            ],
+        }
+    )
