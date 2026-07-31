@@ -8,7 +8,7 @@
  * persistently and offers one click to exit.
  */
 
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useSession } from "./state/session";
 import { Brand, HotkeyProvider, Loading, Panel, ThemeToggle, ToastStack } from "./components/ui";
@@ -20,50 +20,50 @@ import Login from "./pages/Login";
 import PatientHome from "./pages/PatientHome";
 import Assessment from "./pages/Assessment";
 import Therapy from "./pages/Therapy";
-import Diary from "./pages/Diary";
 import Chat from "./pages/Chat";
+import Consultation from "./pages/Consultation";
 import Results from "./pages/Results";
 import Clinician from "./pages/Clinician";
 import PatientRecord from "./pages/PatientRecord";
-import ModelCard from "./pages/ModelCard";
 import Guide from "./pages/Guide";
 
-// Three.js is a large dependency and only the education screen needs it.
-const Learn = lazy(() => import("./pages/Learn"));
-
+/**
+ * Patient rail.
+ *
+ * There is no "Your ear" entry, for either role. The 3D cochlea is no longer a
+ * destination — it lives inside the report, next to the audiogram it visualises,
+ * which is where the question it answers actually gets asked. A separate page
+ * meant navigating away from your results to look at a picture of them.
+ */
 const PATIENT_NAV = [
   { to: "/", label: "Overview", end: true },
   { to: "/assessment", label: "Assessment" },
   { to: "/therapy", label: "Therapy" },
-  { to: "/diary", label: "Diary" },
   { to: "/support", label: "Support" },
-  { to: "/learn", label: "Your ear" },
+  { to: "/consultation", label: "Doctor consultation" },
   { to: "/results", label: "Results" },
   { to: "/guide", label: "Guide" },
 ];
 
 const CLINICIAN_NAV = [
   { to: "/clinic", label: "Caseload", end: true },
-  { to: "/model", label: "Model card" },
   { to: "/guide", label: "Guide" },
 ];
 
 /**
- * The patient screens a clinician can open while scoped to a patient.
+ * What a clinician sees when scoped to a patient: the clinical record, and
+ * nothing else.
  *
- * These routes already existed and already worked, but nothing in the rail
- * linked to them — a clinician who wanted to see a patient's therapy programme
- * had to type `/therapy`, and typing it *without* being scoped silently
- * redirected back to the caseload. Listing them here makes the scoped state
- * navigable instead of hidden.
+ * Deliberately not the patient's own navigation. Overview, Assessment, Therapy,
+ * Support and Doctor consultation are screens a patient drives — an assessment
+ * a clinician "completes" on a patient's behalf is fabricated data, a therapy
+ * player is a listening session, and the support chat is that person's private
+ * counselling history. What a clinician needs from a patient's record is what
+ * they have already produced: results, reports, consultation detail and history.
+ * Those live on the patient record and Results, both of which are here.
  */
-const CLINICIAN_PATIENT_NAV = [
-  { to: "/", label: "Overview", end: true },
-  { to: "/assessment", label: "Assessment" },
-  { to: "/therapy", label: "Therapy" },
-  { to: "/diary", label: "Diary" },
+const CLINICIAN_PATIENT_NAV: { to: string; label: string; end?: boolean }[] = [
   { to: "/results", label: "Results" },
-  { to: "/support", label: "Support" },
 ];
 
 export default function App() {
@@ -221,16 +221,14 @@ export default function App() {
               <>
                 <Route path="/clinic" element={<Clinician />} />
                 <Route path="/clinic/patient/:id" element={<PatientRecord />} />
-                <Route path="/model" element={<ModelCard />} />
-                {/* A clinician may open the patient-facing screens, but only while
-                    scoped to a specific patient. */}
-                <Route path="/" element={actingPatientId ? <PatientHome /> : <Navigate to="/clinic" replace />} />
-                <Route path="/assessment" element={actingPatientId ? <Assessment /> : <Navigate to="/clinic" replace />} />
-                <Route path="/therapy" element={actingPatientId ? <Therapy /> : <Navigate to="/clinic" replace />} />
-                <Route path="/diary" element={actingPatientId ? <Diary /> : <Navigate to="/clinic" replace />} />
-                <Route path="/support" element={actingPatientId ? <Chat /> : <Navigate to="/clinic" replace />} />
+                {/* Results is the one patient-facing screen a clinician opens,
+                    and only while scoped to a patient — it is the clinical
+                    report, and it opens expanded for them. The patient's own
+                    navigation (overview, assessment, therapy, support, their
+                    consultation booking) redirects to the caseload: those are
+                    screens the patient drives, and a clinician acting inside
+                    them either fabricates data or reads private material. */}
                 <Route path="/results" element={actingPatientId ? <Results /> : <Navigate to="/clinic" replace />} />
-                <Route path="/learn" element={<Learn />} />
                 <Route path="/guide" element={<Guide />} />
                 <Route path="*" element={<Navigate to="/clinic" replace />} />
               </>
@@ -239,11 +237,9 @@ export default function App() {
                 <Route path="/" element={<PatientHome />} />
                 <Route path="/assessment" element={<Assessment />} />
                 <Route path="/therapy" element={<Therapy />} />
-                <Route path="/diary" element={<Diary />} />
                 <Route path="/support" element={<Chat />} />
-                <Route path="/learn" element={<Learn />} />
+                <Route path="/consultation" element={<Consultation />} />
                 <Route path="/results" element={<Results />} />
-                <Route path="/model" element={<ModelCard />} />
                 <Route path="/guide" element={<Guide />} />
                 <Route path="*" element={<NotFound />} />
               </>
@@ -252,14 +248,6 @@ export default function App() {
             </Suspense>
           </main>
 
-          <footer className="wrap no-print" style={{ paddingBottom: "var(--s8)" }}>
-            <div className="tickrule" style={{ marginBottom: "var(--s3)" }} />
-            <p className="meta" style={{ maxWidth: "78ch" }}>
-              <strong>EchoSense AI</strong> is a clinical decision-support prototype. Browser hearing
-              thresholds are screening estimates, not calibrated audiometry. Predictions come from models
-              trained on a simulated cohort. Nothing here replaces a qualified audiologist.
-            </p>
-          </footer>
         </div>
       </div>
 

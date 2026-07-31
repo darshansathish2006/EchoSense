@@ -405,24 +405,130 @@ export interface Prescription {
   review_after_days: number;
 }
 
-export interface DiaryEntry {
+/* ------------------------------- consultation ----------------------------- */
+export interface ConsultationAppointment {
   id: number;
-  entry_date: string;
+  scheduled_for: string;
+  ends_at: string;
+  kind: string;
+  modality: string;
+  status: string;
+  notes: string;
+  clinician_name: string | null;
+  duration_minutes: number;
+  meeting_link: string;
+  has_meeting_link: boolean;
+  /**
+   * Whether the join button should be live, decided by the server.
+   *
+   * Not derived on the client: two clocks disagreeing is how a patient ends up
+   * looking at a disabled button during their own appointment.
+   */
+  can_join: boolean;
+  join_opens_at: string | null;
+  is_online: boolean;
+}
+
+export interface ClinicianSchedule {
+  clinician_id: number;
+  name: string;
+  email: string;
+  specialization: string;
+  qualifications: string;
+  years_experience: number | null;
+  bio: string;
+  accepting_patients: boolean;
+  working_days: number[];
+  working_days_label: string;
+  working_hours: { start: string; end: string }[];
+  slot_minutes: number;
+  booking_horizon_days: number;
+  works_today: boolean;
+  slots_remaining_today: number;
+  slots_today_total: number;
+  has_default_meeting_link: boolean;
+  default_meeting_link?: string;
+}
+
+/** A schedule plus the availability summary a patient compares doctors on. */
+export interface DoctorCard extends ClinicianSchedule {
+  next_available_date: string | null;
+  next_available_weekday: string | null;
+  next_slots: string[];
+  open_slots_soon: number;
+  patient_count: number;
+}
+
+export interface Slot {
+  start: string;
+  label: string;
+  available: boolean;
+  reason: string | null;
+  minutes: number;
+}
+
+export interface SlotDay {
+  date: string;
+  weekday: string;
+  working: boolean;
+  slots: Slot[];
+  open_count: number;
+}
+
+export interface ConsultationNote {
+  id: number;
   created_at: string;
-  ringing_intensity: number;
-  pitch_shift: string | null;
-  annoyance: number | null;
-  stress_level: number | null;
-  mood: string | null;
-  sleep_hours: number | null;
-  sleep_quality: number | null;
-  medication_taken: boolean | null;
-  therapy_minutes: number;
-  caffeine_units: number | null;
-  alcohol_units: number | null;
-  noise_exposure_minutes: number | null;
-  triggers: string[];
-  notes: string | null;
+  body: string;
+  clinician_name: string | null;
+  ai_draft: boolean;
+}
+
+export interface Consultation {
+  /** `assigned: false` means the scheduling fields are absent, not empty. */
+  clinician: {
+    id: number | null;
+    name: string | null;
+    email: string | null;
+    assigned: boolean;
+  } & Partial<ClinicianSchedule>;
+  upcoming: ConsultationAppointment[];
+  history: ConsultationAppointment[];
+  notes: ConsultationNote[];
+  recommendations: { urgency: string; title: string; detail: string }[];
+  summary: {
+    assessment_date: string | null;
+    thi_score: number | null;
+    thi_grade: string | null;
+    hearing_grade: string | null;
+    laterality: string | null;
+    plan_active: boolean;
+    plan_blocks: number;
+    daily_minutes_target: number | null;
+    review_after_days: number | null;
+  };
+  treatment_recommendations: string[];
+  options: { kinds: string[]; modalities: string[] };
+}
+
+export interface ClinicianAppointment extends ConsultationAppointment {
+  patient_id: number;
+  patient_name: string;
+  patient_mrn: string;
+}
+
+export interface ClinicianScheduleView {
+  profile: ClinicianSchedule;
+  today: { date: string; weekday: string; slots: Slot[] };
+  upcoming_days: SlotDay[];
+}
+
+/** Thresholds for one ear plus the matched pitch — enough to build the cochlea. */
+export interface EarModelInputs {
+  ear: string;
+  thresholds: Record<string, number>;
+  pitch_match_hz: number | null;
+  hearing_grade: string | null;
+  assessment_id: number;
 }
 
 export interface CaseloadRow {
@@ -441,6 +547,14 @@ export interface CaseloadRow {
   worsening_risk: number | null;
   risk_band: string | null;
   adherence_pct: number | null;
+  /**
+   * Still returned by the caseload endpoint, no longer rendered.
+   *
+   * The diary was withdrawn from the app; these are frozen at whatever the last
+   * entry produced, so showing them would present stale numbers as current. Kept
+   * on the type because the response still carries them and silently dropping a
+   * field from the contract is how a client starts lying about the API.
+   */
   diary_days_14: number;
   diary_mean_14: number | null;
   diary_trend: number | null;
@@ -532,17 +646,32 @@ export const api = {
       request<any>("/api/therapy/spectrum", { query, scoped: false }),
   },
 
-  diary: {
-    options: () => request<any>("/api/diary/options", { scoped: false }),
-    list: (days = 90) => request<DiaryEntry[]>("/api/diary", { query: { days } }),
-    today: () => request<DiaryEntry | null>("/api/diary/today"),
-    save: (body: Record<string, unknown>) => request<DiaryEntry>("/api/diary", { method: "POST", body }),
-    analytics: (days = 90) => request<any>("/api/diary/analytics", { query: { days } }),
-    reminders: () => request<any[]>("/api/diary/reminders"),
-    addReminder: (body: Record<string, unknown>) =>
-      request<any>("/api/diary/reminders", { method: "POST", body }),
-    deleteReminder: (id: number) =>
-      request<void>(`/api/diary/reminders/${id}`, { method: "DELETE" }),
+  /**
+   * The patient's own view of their care team.
+   *
+   * Distinct from `clinician.appointments`, which is gated on the clinician role
+   * and scoped to *their* whole caseload. These two endpoints read the same
+   * models from opposite ends and neither widens the other's permissions.
+   */
+  consultation: {
+    get: () => request<Consultation>("/api/consultation"),
+    /** Every doctor a patient can choose between, with availability to compare. */
+    doctors: () =>
+      request<{ current_clinician_id: number | null; doctors: DoctorCard[] }>(
+        "/api/consultation/doctors"
+      ),
+    /**
+     * Slots for a chosen doctor. Omit `clinicianId` to use the patient's current
+     * one; omit `date` for the whole horizon, so a calendar needs one call.
+     */
+    slots: (clinicianId?: number, date?: string) =>
+      request<{ clinician: ClinicianSchedule | null; days: SlotDay[] }>("/api/consultation/slots", {
+        query: { clinician_id: clinicianId ?? null, date: date ?? null },
+      }),
+    request: (body: Record<string, unknown>) =>
+      request<ConsultationAppointment>("/api/consultation/request", { method: "POST", body }),
+    cancel: (appointmentId: number) =>
+      request<ConsultationAppointment>(`/api/consultation/${appointmentId}/cancel`, { method: "POST" }),
   },
 
   chat: {
@@ -565,9 +694,22 @@ export const api = {
     acknowledge: (alertId: number) =>
       request<any>(`/api/clinician/alerts/${alertId}/acknowledge`, { method: "POST", scoped: false }),
     appointments: (upcomingOnly = true) =>
-      request<any[]>("/api/clinician/appointments", { query: { upcoming_only: upcomingOnly }, scoped: false }),
+      request<ClinicianAppointment[]>("/api/clinician/appointments", {
+        query: { upcoming_only: upcomingOnly },
+        scoped: false,
+      }),
     createAppointment: (body: Record<string, unknown>) =>
       request<any>("/api/clinician/appointments", { method: "POST", body, scoped: false }),
+    /** Set the meeting link, confirm a request, or amend the notes. */
+    updateAppointment: (id: number, body: Record<string, unknown>) =>
+      request<ClinicianAppointment>(`/api/clinician/appointments/${id}`, {
+        method: "PATCH",
+        body,
+        scoped: false,
+      }),
+    schedule: () => request<ClinicianScheduleView>("/api/clinician/schedule", { scoped: false }),
+    updateSchedule: (body: Record<string, unknown>) =>
+      request<ClinicianScheduleView>("/api/clinician/schedule", { method: "PATCH", body, scoped: false }),
     createNote: (body: Record<string, unknown>) =>
       request<any>("/api/clinician/notes", { method: "POST", body, scoped: false }),
     cohort: () => request<any>("/api/clinician/cohort", { scoped: false }),
@@ -580,8 +722,6 @@ export const api = {
       request<any>("/api/reports/fhir", { query: assessmentId ? { assessment_id: assessmentId } : undefined }),
     noteDraft: (assessmentId?: number) =>
       request<any>("/api/reports/note-draft", { query: assessmentId ? { assessment_id: assessmentId } : undefined }),
-    /** Downloads the patient's diary as CSV. Resolves to the saved filename. */
-    downloadDiaryCsv: () => downloadFile("/api/reports/diary.csv", `echosense-diary-${today()}.csv`),
     /** Clinician-only de-identified cohort extract. */
     downloadResearchExtract: () =>
       downloadFile("/api/reports/research-extract.csv", `echosense-research-extract-${today()}.csv`, {
@@ -589,10 +729,14 @@ export const api = {
       }),
   },
 
+  /**
+   * `modelCard`, `status` and `retrain` were dropped with the Model card screen.
+   * The endpoints remain on the API — held-out metrics and the simulated-cohort
+   * disclosure are still published for anyone auditing the models, and pulling
+   * a documented endpoint because one client stopped calling it is not the
+   * frontend's decision to make.
+   */
   ml: {
-    modelCard: () => request<any>("/api/ml/model-card", { scoped: false }),
-    status: () => request<any>("/api/ml/status", { scoped: false }),
-    retrain: (n = 6000) => request<any>("/api/ml/retrain", { method: "POST", query: { n }, scoped: false }),
     predict: (assessmentId?: number) =>
       request<any>("/api/ml/predict", { query: assessmentId ? { assessment_id: assessmentId } : undefined }),
     whatIf: (overrides: Record<string, number>, assessmentId?: number) =>

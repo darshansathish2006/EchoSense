@@ -1,5 +1,5 @@
 /**
- * Counselling assistant.
+ * Everyday Assistant Companion.
  *
  * Two things distinguish this from a chat widget:
  *
@@ -15,14 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type ChatReply } from "../api/client";
 import { useSession } from "../state/session";
 import { Chip, Loading, Panel, RichText, fmt, useAsync } from "../components/ui";
-import {
-  IconChevronRight,
-  IconGlobe,
-  IconInfo,
-  IconPhone,
-  IconShield,
-  IconSpark,
-} from "../components/icons";
+import { IconChevronRight, IconPhone, IconSpark } from "../components/icons";
 
 interface Message {
   id: string;
@@ -144,9 +137,16 @@ export default function Chat() {
       <header className="row row--between">
         <div className="stack stack-1">
           <span className="label label--signal">Support</span>
-          <h1>Counselling assistant</h1>
+          <h1>Everyday Assistant Companion</h1>
           <p className="meta">
             Available any hour · {meta.data?.engine === "claude+rules" ? "Claude with deterministic safety routing" : "offline rule engine"}
+          </p>
+          {/* The "What this is" card that used to carry this is gone, but the
+              disclaimer is not optional on a screen that answers clinical
+              questions — it moves here rather than disappearing with the card. */}
+          <p className="meta dim" style={{ maxWidth: "72ch" }}>
+            {meta.data?.disclaimer ??
+              "Education and support. It does not diagnose or prescribe, and it does not replace your audiologist."}
           </p>
         </div>
         <div className="row row--tight">
@@ -192,20 +192,14 @@ export default function Chat() {
         </Panel>
       )}
 
-      <div className="grid grid-sidebar" style={{ ["--aside" as string]: "320px" }}>
-        {/* -- conversation ------------------------------------------------- */}
-        <Panel flush bracketed>
-          <div
-            style={{
-              padding: "var(--s5)",
-              minHeight: 420,
-              maxHeight: "62vh",
-              overflowY: "auto",
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--s4)",
-            }}
-          >
+      {/* -- conversation: full content width ------------------------------- */}
+      {/* The context column that used to sit beside this is gone. It cost 320px
+          of every line of a conversation to show three cards nobody read while
+          typing, and the reply text was wrapping at roughly half the width the
+          screen had available. The height is unchanged — the same minHeight and
+          62vh cap — so the page does not grow, it only stops being narrow. */}
+      <Panel flush bracketed className="chatpanel">
+        <div className="chatpanel__log">
             {history.loading && <Loading label="Loading conversation" rows={2} />}
 
             {!history.loading && messages.length === 0 && (
@@ -287,55 +281,40 @@ export default function Chat() {
               </div>
             )}
 
-            <div ref={endRef} />
-          </div>
+          <div ref={endRef} />
+        </div>
 
-          <div style={{ borderTop: "1px solid var(--line)", padding: "var(--s4)" }}>
-            <form
-              className="row row--nowrap"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send(draft);
-              }}
-            >
-              <input
-                className="input"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Type in any of the supported languages…"
-                disabled={busy}
-                aria-label="Message"
-              />
-              <button type="submit" className="btn btn--primary" disabled={busy || !draft.trim()}>
-                Send
-              </button>
-            </form>
-          </div>
-        </Panel>
+        <div className="chatpanel__compose">
+          <form
+            className="row row--nowrap"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(draft);
+            }}
+          >
+            <input
+              className="input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Type in any of the supported languages…"
+              disabled={busy}
+              aria-label="Message"
+            />
+            <button type="submit" className="btn btn--primary" disabled={busy || !draft.trim()}>
+              Send
+            </button>
+          </form>
+        </div>
+      </Panel>
 
-        {/* -- context rail --------------------------------------------------- */}
-        <SupportRail meta={meta.data} locale={locale} onAsk={send} />
-      </div>
+      {/* -- topics, then crisis lines, both full width --------------------- */}
+      <TopicRow topics={meta.data?.education_topics ?? []} onAsk={send} />
+      <CrisisPanel resources={meta.data?.crisis_resources ?? []} />
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------- */
-/**
- * The context column beside the conversation.
- *
- * Rebuilt around a single question: what does someone actually need within reach
- * while they are talking to this thing? Three answers, in descending order of
- * urgency, and the order on screen is the reverse — the crisis block is pinned
- * to the bottom of the column where the eye lands last but the hand reaches
- * first, and it is the only element with a coloured fill, so it is impossible to
- * mistake for the surrounding cards.
- *
- * The previous version buried the crisis numbers inside a collapsed disclosure
- * and rendered them as unlinked text. On a phone that is a number you have to
- * memorise and retype while distressed. They are now `tel:` links, always
- * visible, and grouped by region.
- */
 /**
  * Turn a crisis-resource contact string into something clickable, or nothing.
  *
@@ -356,137 +335,111 @@ function contactLink(contact: string): { href: string; external: boolean } | nul
   return dialable.replace(/\D/g, "").length >= 3 ? { href: `tel:${dialable}`, external: false } : null;
 }
 
-function SupportRail({
-  meta,
-  locale,
+/**
+ * "Things I can explain", laid out across the full width under the conversation.
+ *
+ * These are prompts, not documentation, and a vertical list of six of them in a
+ * 320px column read as a menu of last resort. Across the page they read as what
+ * they are: six ways in, all equally weighted. The grid is auto-fitting, so it
+ * lands on three columns on a desktop, two on a tablet and one on a phone
+ * without a breakpoint per shape.
+ */
+function TopicRow({
+  topics,
   onAsk,
 }: {
-  meta: any;
-  locale: string;
+  topics: { key: string; title: string; summary: string }[];
   onAsk(text: string): void;
 }) {
-  const topics: { key: string; title: string; summary: string }[] = meta?.education_topics ?? [];
-  const crisis: { region: string; name: string; contact: string }[] = meta?.crisis_resources ?? [];
-  const languages: { code: string; native: string }[] = meta?.languages ?? [];
-  const activeLanguage = languages.find((l) => l.code === locale);
-
+  if (topics.length === 0) return null;
   return (
-    <aside className="stack stack-4" aria-label="Support information">
-      {/* -- what this is ------------------------------------------------- */}
-      <Panel tight>
-        <div className="row row--tight row--top row--nowrap">
-          <span className="iconbadge iconbadge--sm">
-            <IconInfo size={16} />
+    <Panel bracketed>
+      <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s4)" }}>
+        <IconSpark size={16} style={{ color: "var(--signal-ink)", flex: "none" }} />
+        <span className="label">Things I can explain</span>
+        <span className="meta">Tap one to ask it</span>
+      </div>
+      <div className="topicrow">
+        {topics.map((topic) => (
+          <button
+            key={topic.key}
+            type="button"
+            className="topic"
+            onClick={() => onAsk(topic.title)}
+            aria-label={`Ask about ${topic.title}`}
+          >
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <span className="topic__title">{topic.title}</span>
+              <span className="topic__sub">{topic.summary}</span>
+            </span>
+            <IconChevronRight size={15} className="topic__go" />
+          </button>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * Crisis lines, always visible and always dialable.
+ *
+ * Previously buried in a collapsed disclosure and rendered as unlinked text. On
+ * a phone that is a number you have to memorise and retype while distressed.
+ * They stay at the bottom of the page — where the eye lands last but the hand
+ * reaches first — and remain the only element on the screen with a coloured
+ * fill, so they cannot be mistaken for the cards above them.
+ */
+function CrisisPanel({ resources }: { resources: { region: string; name: string; contact: string }[] }) {
+  if (resources.length === 0) return null;
+  return (
+    <Panel tone="crit" bracketed>
+      <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s3)" }}>
+        <span className="iconbadge iconbadge--sm iconbadge--crit">
+          <IconPhone size={15} />
+        </span>
+        <div style={{ minWidth: 0 }}>
+          <span className="label" style={{ color: "var(--crit-ink)" }}>
+            If you need someone now
           </span>
-          <div className="stack stack-1" style={{ minWidth: 0 }}>
-            <span className="label">What this is</span>
-            <p className="meta">
-              {meta?.disclaimer ??
-                "Education and support. It does not diagnose or prescribe, and it does not replace your audiologist."}
-            </p>
-          </div>
+          <span className="meta" style={{ display: "block" }}>
+            Free, confidential, any hour. You do not need to be in crisis to call one.
+          </span>
         </div>
+      </div>
 
-        <hr className="rule rule--tight" />
-
-        <div className="stack stack-2">
-          <div className="row row--between row--nowrap">
-            <span className="row row--tight row--nowrap meta">
-              <IconGlobe size={14} />
-              Replying in
-            </span>
-            <Chip tone="ghost">{activeLanguage?.native ?? locale}</Chip>
-          </div>
-          <div className="row row--between row--nowrap">
-            <span className="row row--tight row--nowrap meta">
-              <IconShield size={14} />
-              Safety routing
-            </span>
-            <Chip tone="ok" dot>
-              rules first
-            </Chip>
-          </div>
-          <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
-            Crisis and red-flag detection runs <strong>before</strong> any language model is consulted, so an
-            urgent disclosure always produces the same correct response and always raises a clinician alert.
-          </p>
-        </div>
-      </Panel>
-
-      {/* -- topics -------------------------------------------------------- */}
-      {topics.length > 0 && (
-        <Panel tight>
-          <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s3)" }}>
-            <IconSpark size={15} style={{ color: "var(--signal-ink)", flex: "none" }} />
-            <span className="label">Things I can explain</span>
-          </div>
-          <div className="stack stack-2">
-            {topics.map((topic) => (
-              <button key={topic.key} type="button" className="topic" onClick={() => onAsk(topic.title)}>
-                <span style={{ minWidth: 0, flex: 1 }}>
-                  <span className="topic__title">{topic.title}</span>
-                  <span className="topic__sub">{topic.summary}</span>
-                </span>
-                <IconChevronRight size={15} className="topic__go" />
-              </button>
-            ))}
-          </div>
-        </Panel>
-      )}
-
-      {/* -- crisis lines: always visible, always dialable ------------------- */}
-      {crisis.length > 0 && (
-        <Panel tone="crit" tight>
-          <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s2)" }}>
-            <span className="iconbadge iconbadge--sm iconbadge--crit">
-              <IconPhone size={15} />
-            </span>
-            <div style={{ minWidth: 0 }}>
-              <span className="label" style={{ color: "var(--crit-ink)" }}>
-                If you need someone now
+      <div className="crisisgrid">
+        {resources.map((resource) => {
+          const link = contactLink(resource.contact);
+          return (
+            <div key={`${resource.name}-${resource.contact}`} className="crisis-line">
+              <span style={{ minWidth: 0 }}>
+                <span className="crisis-line__name">{resource.name}</span>
+                <span className="crisis-line__region">{resource.region}</span>
               </span>
-              <span className="meta" style={{ display: "block" }}>
-                Free, confidential, any hour.
-              </span>
+              {link ? (
+                <a
+                  className="crisis-line__num"
+                  href={link.href}
+                  target={link.external ? "_blank" : undefined}
+                  rel={link.external ? "noreferrer" : undefined}
+                  aria-label={
+                    link.external ? `Open ${resource.name}` : `Call ${resource.name} on ${resource.contact}`
+                  }
+                >
+                  {resource.contact}
+                </a>
+              ) : (
+                <span className="crisis-line__num">{resource.contact}</span>
+              )}
             </div>
-          </div>
+          );
+        })}
+      </div>
 
-          <div>
-            {crisis.map((resource) => {
-              const link = contactLink(resource.contact);
-              return (
-                <div key={`${resource.name}-${resource.contact}`} className="crisis-line">
-                  <span style={{ minWidth: 0 }}>
-                    <span className="crisis-line__name">{resource.name}</span>
-                    <span className="crisis-line__region">{resource.region}</span>
-                  </span>
-                  {link ? (
-                    <a
-                      className="crisis-line__num"
-                      href={link.href}
-                      target={link.external ? "_blank" : undefined}
-                      rel={link.external ? "noreferrer" : undefined}
-                      aria-label={
-                        link.external
-                          ? `Open ${resource.name}`
-                          : `Call ${resource.name} on ${resource.contact}`
-                      }
-                    >
-                      {resource.contact}
-                    </a>
-                  ) : (
-                    <span className="crisis-line__num">{resource.contact}</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <p className="meta" style={{ marginTop: "var(--s3)" }}>
-            In immediate danger, call your local emergency number.
-          </p>
-        </Panel>
-      )}
-    </aside>
+      <p className="meta" style={{ marginTop: "var(--s3)" }}>
+        Crisis detection runs <strong>before</strong> any language model is consulted, so an urgent
+        disclosure always raises a clinician alert. In immediate danger, call your local emergency number.
+      </p>
+    </Panel>
   );
 }

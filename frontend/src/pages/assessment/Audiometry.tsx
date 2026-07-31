@@ -18,6 +18,7 @@ import { engine } from "../../audio/engine";
 import { ThresholdTracker, shouldInsertCatchTrial, type Ear, type TrackerResult } from "../../audio/procedures";
 import { Audiogram } from "../../components/charts";
 import { Chip, Kbd, Panel, Readout, useHotkey } from "../../components/ui";
+import { IconCheck } from "../../components/icons";
 
 /**
  * Octave frequencies, 1 kHz first because it is the most reliably matched and
@@ -334,7 +335,7 @@ export default function Audiometry({
                   onClick={respond}
                   disabled={phase !== "presenting"}
                 >
-                  {responded ? "✓ Response recorded" : "I hear it"}
+                  {responded ? <><IconCheck size={15} />Response recorded</> : "I hear it"}
                 </button>
                 <p className="meta">
                   or press <Kbd>Space</Kbd>

@@ -18,7 +18,7 @@
  * the detail is one click away and it prints in full.
  */
 
-import { useState, type ReactNode } from "react";
+import { Suspense, lazy, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
@@ -50,6 +50,10 @@ import {
   IconWave,
 } from "../components/icons";
 import { Audiogram, Fingerprint, RadialGauge, RiCurve, ShapWaterfall, TrendChart } from "../components/charts";
+
+// Three.js is ~500 kB and the summary renders long before it arrives, so the
+// cochlea streams in beside the text rather than holding up the report.
+const EarModel = lazy(() => import("../components/EarModel"));
 
 const TARGET_LABELS: Record<string, { label: string; asPercent: boolean; unit: string }> = {
   worsening_risk: { label: "Risk of worsening within 6 months", asPercent: true, unit: "" },
@@ -211,7 +215,7 @@ export default function Results() {
             <IconChevronRight size={18} className="reveal__chev" />
             <span style={{ flex: 1, minWidth: 0 }}>
               <strong style={{ display: "block", fontSize: "var(--fs-body)" }}>
-                {showDetail ? "Hide full clinical report" : "View full clinical report"}
+                {showDetail ? "Hide Detailed Clinical Report" : "View Detailed Clinical Report"}
               </strong>
               <span className="meta">
                 Audiogram and calibration, every instrument score, psychoacoustic measurements, the model's
@@ -791,9 +795,6 @@ export default function Results() {
                           : undefined
                       }
                     />
-                    <Link className="btn btn--sm btn--block btn--ghost no-print" to="/model">
-                      How good are these models?
-                    </Link>
                   </div>
                 </Panel>
               )}
@@ -839,8 +840,10 @@ export default function Results() {
                 ]}
               />
               <p className="meta" style={{ marginTop: "var(--s3)" }}>
-                A change of 7 points or more on the THI is the accepted minimum clinically important difference —
-                anything smaller is within measurement noise.
+                A change of 7 points or more is the accepted minimum clinically important difference on the
+                full 25-item THI. Assessments taken with the 5-item short form move in steps of 10, so every
+                change they can show already exceeds that threshold — read the direction and the grade, not
+                the margin.
               </p>
             </Panel>
           )}
@@ -1159,6 +1162,85 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
     risks.push({ tone: "ok", text: "Nothing on your assessment needs urgent medical attention." });
   }
 
+  /* -- what this means ---------------------------------------------------- */
+  /**
+   * The paragraph a patient would repeat to somebody else.
+   *
+   * Assembled from the two headline verdicts rather than written per-case,
+   * because it has to say the same thing the cards above say — a summary that
+   * can drift from the numbers it summarises is worse than no summary. Every
+   * sentence is conditional on a measurement actually existing; nothing here
+   * asserts a finding the assessment did not produce.
+   */
+  const meaning = (() => {
+    const body: string[] = [];
+    const headline = severity
+      ? `Your tinnitus is currently causing ${severity.verdict.toLowerCase()} interference with everyday life${
+          grade ? `, and your hearing is graded ${grade.toLowerCase()}` : ""
+        }.`
+      : grade
+        ? `Your hearing is graded ${grade.toLowerCase()}. The tinnitus questionnaire was not completed, so severity has not been graded yet.`
+        : "This assessment is not complete enough to summarise yet.";
+
+    if (grade && hearingTone !== "ok") {
+      body.push(
+        "Hearing loss and tinnitus almost always travel together. The quieter parts of the sound world stop reaching your brain, and it compensates by generating activity of its own — which is what you hear. That is why treating the hearing loss is often the single most effective thing for the tinnitus, and why sound therapy works by giving your brain something real to listen to instead."
+      );
+    } else if (grade) {
+      body.push(
+        "Your hearing is in the normal range, which is common and does not make the tinnitus any less real. It usually means the loss is in a region a standard hearing test does not reach, or in the way sound is processed rather than detected."
+      );
+    }
+
+    if (severity) {
+      body.push(
+        gradeNumber && gradeNumber >= 4
+          ? "A score in this range means tinnitus is taking up a large part of your day, and that is treatable even when the sound itself does not go away. The aim of treatment is not silence — it is getting to the point where the sound is there and you are not listening to it."
+          : "Most people at this level improve over weeks to months rather than days, and the improvement usually shows up as noticing it less rather than it becoming quieter."
+      );
+    }
+
+    if (psycho.pitch_match_hz) {
+      body.push(
+        `Your tinnitus was matched to a tone near ${fmt.hzFull(psycho.pitch_match_hz)}. That is the frequency your therapy is built around, and it is why your sound has a deliberate gap in it at that pitch.`
+      );
+    }
+
+    if ((safety.count ?? 0) === 0) {
+      body.push(
+        "None of the safety checks were triggered. Nothing in this assessment points to a cause that needs urgent medical investigation."
+      );
+    }
+
+    return { headline, body };
+  })();
+
+  /**
+   * Thresholds for the embedded cochlea.
+   *
+   * Prefers the worse ear — someone looking at this wants to see the damage, and
+   * defaulting to the right ear would hide a one-sided loss half the time.
+   */
+  const earModel = (() => {
+    // `raw` is the report's name for the measured thresholds, keyed by ear then
+    // by frequency-as-string — the same shape `EarScene` colours hair cells from.
+    const audiogram = report.audiometry?.raw ?? null;
+    if (!audiogram) return null;
+    const left = audiogram.left ?? {};
+    const right = audiogram.right ?? {};
+    if (!Object.keys(left).length && !Object.keys(right).length) return null;
+    const mean = (v: Record<string, number>) => {
+      const nums = Object.values(v).filter((n): n is number => typeof n === "number");
+      return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : -1;
+    };
+    const ear = mean(left) > mean(right) ? "left" : "right";
+    return {
+      ear,
+      thresholds: (ear === "left" ? left : right) as Record<string, number>,
+      pitch_match_hz: psycho.pitch_match_hz ?? null,
+    };
+  })();
+
   /* -- next steps --------------------------------------------------------- */
   const steps: ReactNode[] = [];
   for (const flag of (safety.flags ?? []).filter((f: any) => f.urgency !== "routine").slice(0, 2)) {
@@ -1178,15 +1260,17 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
   }
   steps.push(
     <>
-      <strong>Log a line in your diary each day.</strong> Thirty seconds. It is the only thing that shows whether
-      treatment is working. <Link to="/diary">Open your diary</Link>.
+      <strong>Rate your tinnitus before and after each therapy block.</strong> Two taps. It is what lets the
+      programme work out which sounds actually help <em>you</em> rather than on average.{" "}
+      <Link to="/therapy">Open your programme</Link>.
     </>
   );
   if (plan?.review_after_days) {
     steps.push(
       <>
-        <strong>Review in {plan.review_after_days} days.</strong> Your clinician will look at your diary and
-        adherence, and the programme is adjusted from what actually helped you.
+        <strong>Review in {plan.review_after_days} days.</strong> Your clinician will look at your session
+        history and adherence, and the programme is adjusted from what actually helped you.{" "}
+        <Link to="/consultation">See your appointments</Link>.
       </>
     );
   }
@@ -1231,6 +1315,44 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
           {severity?.body ??
             "The tinnitus handicap questionnaire was not completed, so severity could not be graded."}
         </StatusCard>
+      </div>
+
+      {/* -- what this means, beside the patient's own cochlea -------------- */}
+      {/* The two verdicts above are labels. This is the paragraph that turns
+          them into a sentence somebody can repeat to their family, next to the
+          picture that shows where it comes from. The 3D model used to be a
+          separate destination, which meant navigating away from your results to
+          look at a visualisation of them. */}
+      <div className="grid grid-sidebar meaning" style={{ ["--aside" as string]: "min(360px, 42%)" }}>
+        <Panel title="What this means" bracketed>
+          <div className="stack stack-3">
+            <p className="meaning__lead">{meaning.headline}</p>
+            {meaning.body.map((paragraph, i) => (
+              <p key={i} style={{ fontSize: "var(--fs-small)", lineHeight: 1.65 }}>
+                {paragraph}
+              </p>
+            ))}
+          </div>
+        </Panel>
+
+        <Panel title="Inside your ear" bracketed headPlain>
+          <Suspense fallback={<Loading label="Loading 3D model" rows={2} />}>
+            <EarModel
+              thresholds={earModel?.thresholds}
+              pitchHz={earModel?.pitch_match_hz}
+              ear={earModel?.ear}
+              height={230}
+            />
+          </Suspense>
+          <p className="meta" style={{ marginTop: "var(--s3)" }}>
+            {earModel
+              ? "Each dot is a group of hair cells, placed at the pitch it responds to. Red is where your hearing test found the most loss — and the marker is your tinnitus, sitting inside it. That correspondence is the mechanism, not a coincidence."
+              : "Once you complete a hearing test, your own thresholds are mapped onto this cochlea and your tinnitus frequency is marked."}
+          </p>
+          <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
+            Drag to rotate · scroll to zoom
+          </p>
+        </Panel>
       </div>
 
       {/* -- key findings -------------------------------------------------- */}

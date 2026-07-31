@@ -3,9 +3,13 @@
 Every scoring function here follows the published algorithm for its instrument so
 that scores are comparable with the literature and with paper administration:
 
-* **THI**  - Tinnitus Handicap Inventory (Newman, Jacobson & Spitzer, 1996).
-             25 items, Yes=4 / Sometimes=2 / No=0, total 0-100, 5 severity grades,
-             three subscales (functional 12, emotional 8, catastrophic 5).
+* **THI-5** - a five-item short form drawn from the Tinnitus Handicap Inventory
+             (Newman, Jacobson & Spitzer, 1996), covering sleep, concentration,
+             anxiety, daily function and mood. Yes=4 / Sometimes=2 / No=0, raw
+             0-20, projected onto the published 0-100 scale so the grading bands,
+             historical scores and model features stay on one number. The 25-item
+             bank is retained and `score_thi()` still scores historical long-form
+             records the original way, so no past assessment is rescored.
 * **PSQI** - Pittsburgh Sleep Quality Index (Buysse et al., 1989). Seven component
              scores of 0-3 summed to a global 0-21; >5 indicates poor sleep.
 * **PSS-10** - Perceived Stress Scale (Cohen & Williamson, 1988). Items 4,5,7,8
@@ -82,6 +86,11 @@ def _prorate(subtotal: int, answered: int, expected: int) -> tuple[int | None, b
 # --------------------------------------------------------------------------- #
 # THI - Tinnitus Handicap Inventory
 # --------------------------------------------------------------------------- #
+# `THI_ITEMS` below is the full published 25-item bank. It is no longer what gets
+# administered - see `THI_SHORT_ITEMS` - but it stays here in full because every
+# historical assessment in the record was scored against it, and `score_thi()`
+# still scores those the original way. Deleting the bank would silently rescore
+# every past assessment and break every trend line in the app.
 THI_ITEMS: list[dict[str, Any]] = [
     {"id": "thi1", "n": 1, "sub": "functional", "text": "Because of your tinnitus, is it difficult for you to concentrate?"},
     {"id": "thi2", "n": 2, "sub": "functional", "text": "Does the loudness of your tinnitus make it difficult for you to hear people?"},
@@ -116,6 +125,37 @@ THI_OPTIONS = [
     {"label": "Yes", "value": 4},
 ]
 
+# --------------------------------------------------------------------------- #
+# THI-5 - the administered short form
+# --------------------------------------------------------------------------- #
+# Five items, one per domain the THI actually loads on: sleep, concentration,
+# anxiety, daily function and mood. Each keeps the *item id and number* of the
+# published THI item it is drawn from, so a short-form response sits in the same
+# item bank as a historical long-form one and the same scorer reads both.
+#
+# The wording is plainer than the published item. That is a deliberate departure
+# and the reason this is reported as "THI-5 (short form)" everywhere rather than
+# as a THI: the 25-item psychometrics do not transfer to a 5-item subset, and
+# labelling it THI would imply they do.
+#
+# **What this costs, stated plainly.** Five items scored 0/2/4 give a raw range
+# of 0-20 in steps of 2, projected onto the published 0-100 scale for continuity
+# with historical scores, the grading bands and the model features. That makes
+# the smallest observable change 10 points - larger than the THI's 7-point MCID.
+# So the MCID no longer discriminates: any change this form can see is at or
+# above it. `mcid_applies` is False on the result, and every consumer that used
+# to compare against 7 has to read that flag rather than assume.
+THI_SHORT_ITEMS: list[dict[str, Any]] = [
+    {"id": "thi7", "n": 7, "sub": "functional", "text": "Does tinnitus interfere with your sleep?"},
+    {"id": "thi1", "n": 1, "sub": "functional", "text": "Does tinnitus affect your concentration?"},
+    {"id": "thi22", "n": 22, "sub": "emotional", "text": "Does tinnitus make you feel anxious?"},
+    {"id": "thi13", "n": 13, "sub": "functional", "text": "Does tinnitus interfere with your daily activities?"},
+    {"id": "thi21", "n": 21, "sub": "emotional", "text": "Does tinnitus affect your mood?"},
+]
+
+THI_SHORT_IDS = [i["id"] for i in THI_SHORT_ITEMS]
+THI_SHORT_MAX = len(THI_SHORT_ITEMS) * 4  # 20
+
 # (lower, upper, grade, label) - Newman/McCombe grading bands
 THI_BANDS: list[tuple[int, int, int, str]] = [
     (0, 16, 1, "Slight"),
@@ -138,12 +178,35 @@ THI_GRADE_DETAIL = {
 THI_MCID = 7
 
 
+def _thi_band(score: int | None) -> tuple[int | None, str | None, str]:
+    if score is None:
+        return None, None, ""
+    for lo, hi, g, label in THI_BANDS:
+        if lo <= score <= hi:
+            return g, label, THI_GRADE_DETAIL[g]
+    return None, None, ""
+
+
 def score_thi(raw: Mapping[str, Any] | None) -> ScoreResult:
+    """Score whichever THI form was administered.
+
+    One scorer, two forms. Which one ran is decided by the data, not by a flag
+    passed in: if any item outside the five-item short form was answered, this is
+    a long-form record and is scored exactly as it always was, so historical
+    assessments keep the scores their reports and trend lines were built on.
+    Otherwise it is scored as the short form.
+    """
     keys = [i["id"] for i in THI_ITEMS]
     items = _coerce_items(raw, keys)
     # Snap to the legal 0/2/4 response set.
     for k, v in list(items.items()):
         items[k] = min(THI_OPTIONS, key=lambda o: abs(o["value"] - v))["value"]
+
+    long_form_answers = {k: v for k, v in items.items() if k not in THI_SHORT_IDS}
+    short_form = not long_form_answers
+
+    if short_form:
+        return _score_thi_short(items)
 
     subtotal = sum(items.values())
     score, prorated = _prorate(subtotal, len(items), len(keys))
@@ -160,12 +223,7 @@ def score_thi(raw: Mapping[str, Any] | None) -> ScoreResult:
             "percent": round(100 * sum(got.values()) / maximum, 1) if got else None,
         }
 
-    grade_num, grade_label, detail = None, None, ""
-    if score is not None:
-        for lo, hi, g, label in THI_BANDS:
-            if lo <= score <= hi:
-                grade_num, grade_label, detail = g, label, THI_GRADE_DETAIL[g]
-                break
+    grade_num, grade_label, detail = _thi_band(score)
 
     flags: list[str] = []
     # Items 5, 8, 19, 23 are the hopelessness/no-control cluster - a maximal
@@ -182,7 +240,95 @@ def score_thi(raw: Mapping[str, Any] | None) -> ScoreResult:
         interpretation=detail,
         answered=len(items),
         expected=len(keys),
-        subscales={**subs, "grade_number": grade_num, "mcid": THI_MCID},
+        subscales={
+            **subs,
+            "grade_number": grade_num,
+            "mcid": THI_MCID,
+            "mcid_applies": True,
+            "form": "thi25",
+        },
+        prorated=prorated,
+        flags=flags,
+    )
+
+
+def _score_thi_short(items: dict[str, int]) -> ScoreResult:
+    """THI-5, projected onto the published 0-100 scale.
+
+    The projection is what keeps `Assessment.thi_score`, the grading bands, the
+    trend comparison and the model feature vector all working off one number
+    across both forms. It is a rescaling, not an estimate of what the 25-item
+    score would have been, and the result says so.
+
+    A short form with missing answers is scored on what was answered, the same
+    prorating the long form uses - with only five items, dropping the record
+    entirely for one skipped question would lose the whole instrument.
+    """
+    answered = {k: v for k, v in items.items() if k in THI_SHORT_IDS}
+    if not answered:
+        return ScoreResult(
+            instrument="THI-5",
+            score=None,
+            max_score=100,
+            grade=None,
+            interpretation="",
+            answered=0,
+            expected=len(THI_SHORT_IDS),
+            subscales={"form": "thi5", "mcid_applies": False, "raw": None, "raw_max": THI_SHORT_MAX},
+            prorated=False,
+            flags=[],
+        )
+
+    raw = sum(answered.values())
+    prorated = len(answered) < len(THI_SHORT_IDS)
+    # Prorate to the full five items first, then project 0-20 onto 0-100.
+    projected_raw = raw * len(THI_SHORT_IDS) / len(answered)
+    score = int(round(projected_raw * 100 / THI_SHORT_MAX))
+    grade_num, grade_label, detail = _thi_band(score)
+
+    subs: dict[str, Any] = {}
+    for name, maximum in (("functional", 12), ("emotional", 8)):
+        ids = [i["id"] for i in THI_SHORT_ITEMS if i["sub"] == name]
+        got = {k: v for k, v in answered.items() if k in ids}
+        subs[name] = {
+            "score": sum(got.values()) if got else None,
+            "max": maximum,
+            "answered": len(got),
+            "expected": len(ids),
+            "percent": round(100 * sum(got.values()) / maximum, 1) if got else None,
+        }
+    # The catastrophic subscale has no short-form items. Reported as null rather
+    # than zero, because "not measured" and "no catastrophic thinking" are very
+    # different findings and a zero here would read as the second.
+    subs["catastrophic"] = {"score": None, "max": 20, "answered": 0, "expected": 0, "percent": None}
+
+    flags: list[str] = []
+    # The hopelessness cluster (items 5, 8, 19, 23) is not administered by the
+    # short form, so its flag cannot fire. The nearest available signal is a
+    # maximal mood or anxiety response, which routes to the same place.
+    if any(answered.get(k) == 4 for k in ("thi21", "thi22")):
+        flags.append("severe_mood_or_anxiety_item")
+
+    return ScoreResult(
+        instrument="THI-5",
+        score=score,
+        max_score=100,
+        grade=f"Grade {grade_num} - {grade_label}" if grade_num else None,
+        interpretation=detail,
+        answered=len(answered),
+        expected=len(THI_SHORT_IDS),
+        subscales={
+            **subs,
+            "grade_number": grade_num,
+            "mcid": THI_MCID,
+            # False on purpose: one response step moves the projected score by 10,
+            # which already exceeds the 7-point MCID.
+            "mcid_applies": False,
+            "smallest_detectable_change": 10,
+            "form": "thi5",
+            "raw": raw,
+            "raw_max": THI_SHORT_MAX,
+        },
         prorated=prorated,
         flags=flags,
     )
@@ -643,7 +789,11 @@ def score_sleep_screen(raw: Mapping[str, Any] | None) -> ScoreResult:
 # The core battery every patient completes, and what each screener escalates to.
 STEPPED_PROTOCOL: dict[str, Any] = {
     "core": ["thi", "vas", "gad2", "phq2", "pss4", "sleep_screen"],
-    "core_item_count": 25 + 4 + 2 + 2 + 4 + 1,
+    # 5 + 4 + 2 + 2 + 4 + 1 = 18, down from 38 when the THI was administered in
+    # full. The reduction is entirely in the THI; every other core instrument is
+    # already a validated short form and shortening those further would cost
+    # scores rather than time.
+    "core_item_count": len(THI_SHORT_ITEMS) + 4 + 2 + 2 + 4 + 1,
     "escalations": [
         {
             "screener": "gad2",
@@ -783,14 +933,29 @@ def score_vas(raw: Mapping[str, Any] | None) -> dict[str, float | None]:
 # --------------------------------------------------------------------------- #
 INSTRUMENT_REGISTRY: dict[str, dict[str, Any]] = {
     "thi": {
-        "name": "Tinnitus Handicap Inventory",
-        "abbrev": "THI",
-        "citation": "Newman CW, Jacobson GP, Spitzer JB. Arch Otolaryngol Head Neck Surg. 1996;122(2):143-8.",
-        "items": THI_ITEMS,
+        # Administers the five-item short form. `THI_ITEMS` (the full 25) is not
+        # exposed here: the registry is what the client renders, and shipping the
+        # long bank would put 25 questions back on screen.
+        "name": "Tinnitus handicap, short form",
+        "abbrev": "THI-5",
+        "citation": "Items drawn from Newman CW, Jacobson GP, Spitzer JB. Arch Otolaryngol "
+        "Head Neck Surg. 1996;122(2):143-8. Administered as a 5-item short form; the "
+        "25-item psychometrics do not transfer.",
+        "items": THI_SHORT_ITEMS,
         "options": THI_OPTIONS,
         "max_score": 100,
+        "raw_max": THI_SHORT_MAX,
         "bands": [{"lo": lo, "hi": hi, "grade": g, "label": l} for lo, hi, g, l in THI_BANDS],
         "mcid": THI_MCID,
+        # The projection makes one response step worth 10 points, so the 7-point
+        # MCID no longer discriminates. Clients must read this rather than
+        # assuming the MCID applies.
+        "mcid_applies": False,
+        "smallest_detectable_change": 10,
+        "form": "thi5",
+        "long_form_items": THI_ITEMS,
+        "note": "Scored on the raw 0-20 range and projected onto the published 0-100 scale so "
+        "grades, trends and historical comparisons stay on one number.",
     },
     "psqi": {
         "name": "Pittsburgh Sleep Quality Index",

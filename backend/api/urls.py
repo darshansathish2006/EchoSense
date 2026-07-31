@@ -57,6 +57,13 @@ urlpatterns = [
     path("api/diary/reminders/<int:reminder_id>", views.diary_reminder_detail),
     path("api/diary", views.diary),
 
+    # -- consultation (patient-facing view of their own care team) ---------- #
+    path("api/consultation", views.consultation),
+    path("api/consultation/doctors", views.consultation_doctors),
+    path("api/consultation/slots", views.consultation_slots),
+    path("api/consultation/request", views.consultation_request),
+    path("api/consultation/<int:appointment_id>/cancel", views.consultation_cancel),
+
     # -- chat --------------------------------------------------------------- #
     path("api/chat/meta", views.chat_meta),
     path("api/chat/history", views.chat_history),
@@ -68,6 +75,8 @@ urlpatterns = [
     path("api/clinician/alerts", views.alerts),
     path("api/clinician/alerts/<int:alert_id>/acknowledge", views.alert_acknowledge),
     path("api/clinician/appointments", views.appointments),
+    path("api/clinician/appointments/<int:appointment_id>", views.clinician_appointment_detail),
+    path("api/clinician/schedule", views.clinician_schedule),
     path("api/clinician/notes", views.clinical_notes),
     path("api/clinician/patients/<int:patient_id>/overview", views.patient_overview),
     path("api/clinician/patients/<int:patient_id>/assign", views.patient_assign),

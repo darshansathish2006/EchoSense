@@ -332,7 +332,7 @@ SUGGESTIONS: dict[str, list[dict[str, str]]] = {
 # --------------------------------------------------------------------------- #
 # Optional Claude upgrade
 # --------------------------------------------------------------------------- #
-CLAUDE_SYSTEM_PROMPT = """You are the counselling assistant inside EchoSense AI, a clinical tinnitus \
+CLAUDE_SYSTEM_PROMPT = """You are the Everyday Assistant Companion inside EchoSense AI, a clinical tinnitus \
 platform. You are speaking directly to a patient between their audiology appointments.
 
 Hard rules:

@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState } from "react";
 import { engine, REFERENCE_SPL_DB, type Transducer } from "../../audio/engine";
 import { Chip, Panel, Readout } from "../../components/ui";
+import { IconPlay, IconStop } from "../../components/icons";
 
 const TRANSDUCERS: { value: Transducer; label: string; help: string }[] = [
   { value: "circumaural", label: "Over-ear headphones", help: "Cups fully enclose the ear (e.g. studio or gaming headphones)." },
@@ -171,7 +172,7 @@ export default function Calibration({
 
             <div className="row">
               <button type="button" className={`btn ${playing ? "" : "btn--primary"}`} onClick={toggleReference}>
-                {playing ? "■ Stop tone" : "▶ Play 1 kHz tone"}
+                {playing ? <><IconStop size={15} />Stop tone</> : <><IconPlay size={15} />Play 1 kHz tone</>}
               </button>
               {playing && <Chip tone="signal" live>playing</Chip>}
             </div>
@@ -239,7 +240,7 @@ export default function Calibration({
           {(["left", "right"] as const).map((ear) => (
             <div key={ear} className="stack stack-2">
               <button type="button" className="btn btn--block" onClick={() => playEar(ear)}>
-                ▶ Play in {ear} ear
+                <IconPlay size={15} />Play in {ear} ear
               </button>
               <label className="check">
                 <input

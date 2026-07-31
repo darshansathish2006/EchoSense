@@ -54,22 +54,16 @@ const PATIENT_STEPS: Step[] = [
     go: { to: "/therapy", label: "See it" },
   },
   {
-    icon: <IconCalendar size={20} />,
-    title: "3. Log one line a day",
-    body: "Thirty seconds. After a few weeks it can tell you which of your own triggers actually matter.",
-    go: { to: "/diary", label: "Open diary" },
-  },
-  {
     icon: <IconChat size={20} />,
-    title: "Ask anything, any hour",
-    body: "The assistant knows your results and answers in six languages. It is there at 3am, which is usually when this is hardest.",
+    title: "3. Ask anything, any hour",
+    body: "The Everyday Assistant Companion knows your results and answers in six languages. It is there at 3am, which is usually when this is hardest.",
     go: { to: "/support", label: "Try it" },
   },
   {
-    icon: <IconEar size={20} />,
-    title: "See where it comes from",
-    body: "A 3D cochlea with your own hearing test mapped onto it, and your tinnitus frequency marked.",
-    go: { to: "/learn", label: "Explore" },
+    icon: <IconCalendar size={20} />,
+    title: "Your clinician, in one place",
+    body: "Who is looking after you, when you next see them, what they wrote last time, and a form to request an appointment.",
+    go: { to: "/consultation", label: "Open it" },
   },
   {
     icon: <IconHelp size={20} />,
@@ -97,10 +91,14 @@ const CLINICIAN_STEPS: Step[] = [
     body: "Open a patient for a per-patient Shapley decomposition — which of their values drove the risk, and by how much.",
   },
   {
+    icon: <IconEar size={20} />,
+    title: "The cochlea is inside the report",
+    body: "Quick view on any case, and the patient record, both render that patient's own hair cells with their matched tinnitus frequency marked. No separate screen to navigate to.",
+  },
+  {
     icon: <IconSpark size={20} />,
-    title: "Performance is published",
-    body: "The model card carries held-out metrics and states plainly that the shipped weights are trained on simulated data.",
-    go: { to: "/model", label: "View model card" },
+    title: "Every prediction carries its interval",
+    body: "Predicted values are shown with an 80% interval and the drivers behind them, on the patient's report. Held-out metrics remain published on /api/ml/model-card.",
   },
   {
     icon: <IconHelp size={20} />,

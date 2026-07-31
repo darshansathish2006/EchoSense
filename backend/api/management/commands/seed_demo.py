@@ -22,12 +22,14 @@ from datetime import date, datetime, time, timedelta
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from clinical.instruments import GAD7_ITEMS, PSS10_ITEMS, THI_ITEMS
 
 from api.models import (
     Alert,
     Appointment,
+    ClinicianProfile,
     Assessment,
     AssessmentStatus,
     ChatMessage,
@@ -72,6 +74,28 @@ MODALITY_POOL = [
 # --------------------------------------------------------------------------- #
 # Instrument response synthesis
 # --------------------------------------------------------------------------- #
+def thi_short_items_for(target: int) -> dict[str, int]:
+    """A five-item THI-5 response set whose projected score lands near `target`.
+
+    The projection is raw x 5, and raw steps in 2s, so the reachable scores are
+    multiples of 10 — `target` is met to the nearest 10 rather than exactly. That
+    granularity is the short form's actual resolution, so rounding here is the
+    honest thing to seed rather than a limitation of the seeder.
+    """
+    from clinical.instruments import THI_SHORT_IDS, THI_SHORT_MAX
+
+    raw_target = round(max(0, min(100, target)) * THI_SHORT_MAX / 100 / 2) * 2
+    items = {i: 0 for i in THI_SHORT_IDS}
+    remaining = raw_target
+    for item_id in rng.sample(THI_SHORT_IDS, len(THI_SHORT_IDS)):
+        take = 4 if remaining >= 4 and rng.random() < 0.8 else min(2, remaining)
+        items[item_id] = take
+        remaining -= take
+        if remaining <= 0:
+            break
+    return items
+
+
 def thi_items_for(target: int) -> dict[str, int]:
     """A 25-item THI response set summing to roughly `target`.
 
@@ -132,7 +156,7 @@ def make_audiogram(*, age: int, noise_years: float, asymmetry_db: float = 0.0,
     """Plausible audiogram: presbycusis + optional noise notch + asymmetry.
 
     Only the frequencies the adaptive protocol would actually have tested are
-    emitted: the octave set always, and 3/6 kHz only where adjacent octaves差 by
+    emitted: the octave set always, and 3/6 kHz only where adjacent octaves differ by
     20 dB or more — so seeded records match what the app would really collect.
     """
     presby = {250: 0.0022, 500: 0.0026, 1000: 0.0033, 2000: 0.0060,
@@ -334,6 +358,43 @@ class Command(BaseCommand):
     def add_arguments(self, parser) -> None:
         parser.add_argument("--reset", action="store_true", help="Delete existing data first")
 
+    @staticmethod
+    def _seed_appointment(patient, rng) -> None:
+        """Book the patient onto a genuinely free slot in their clinician's diary.
+
+        Walks forward through the booking horizon and takes the first open slot
+        after a random offset, so the demo cohort spreads across the calendar
+        without two patients colliding on one time — which the appointment
+        table's unique constraint would reject anyway.
+        """
+        from api.services import scheduling as sched
+
+        # Unassigned patients have not chosen a doctor yet, so they have nothing
+        # booked — which is the state the selection flow starts from.
+        if patient.clinician is None:
+            return
+
+        days = sched.availability(patient.clinician)
+        open_days = [d for d in days if d["open_count"] > 0]
+        if not open_days:
+            return
+
+        day = open_days[min(rng.randrange(0, len(open_days)), len(open_days) - 1)]
+        free = [s for s in day["slots"] if s["available"]]
+        if not free:
+            return
+
+        slot = free[rng.randrange(0, len(free))]
+        Appointment.objects.create(
+            patient=patient,
+            clinician=patient.clinician,
+            scheduled_for=parse_datetime(slot["start"]),
+            kind="follow_up",
+            modality=rng.choice(["teleaudiology", "in_person"]),
+            status="scheduled",
+            notes="Review THI-5, therapy adherence and residual inhibition.",
+        )
+
     @transaction.atomic
     def handle(self, *args, **options) -> None:
         from api.views import finalise_assessment
@@ -351,13 +412,57 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("  Demo data already present. Use --reset to rebuild."))
             return
 
-        clinicians = [
-            User.objects.create_user(email=email, password=DEMO_PASSWORD, full_name=name,
-                                     role=Role.CLINICIAN, locale="en")
-            for email, name in (("dr.mehta@echosense.health", "Dr Anjali Mehta"),
-                                ("dr.raman@echosense.health", "Dr Karthik Raman"))
+        # Two clinicians with deliberately different working patterns, so the
+        # booking screen is exercised against more than one shape: Mehta works a
+        # standard Mon-Fri split day, Raman a shorter four-day week with longer
+        # slots. A single pattern would have let a hardcoded assumption survive.
+        CLINICIANS = [
+            {
+                "email": "dr.mehta@echosense.health",
+                "name": "Dr Anjali Mehta",
+                "specialization": "Audiology & Tinnitus Rehabilitation",
+                "qualifications": "MSc Audiology, MBA (Clinical Lead)",
+                "years_experience": 14,
+                "bio": "Runs the tinnitus rehabilitation pathway. Particular interest in sound "
+                       "therapy for patients whose sleep is the worst-affected domain.",
+                "working_days": [1, 2, 3, 4, 5],
+                "working_hours": [{"start": "09:00", "end": "13:00"}, {"start": "14:00", "end": "18:00"}],
+                "slot_minutes": 30,
+                "default_meeting_link": "https://meet.google.com/ech-osen-se1",
+            },
+            {
+                "email": "dr.raman@echosense.health",
+                "name": "Dr Karthik Raman",
+                "specialization": "ENT & Neuro-otology",
+                "qualifications": "MS (ENT), Fellowship in Otology",
+                "years_experience": 9,
+                "bio": "Sees the medical side: pulsatile tinnitus, asymmetric loss and anything "
+                       "needing imaging or a surgical opinion.",
+                "working_days": [1, 2, 4, 5],
+                "working_hours": [{"start": "10:00", "end": "13:00"}, {"start": "15:00", "end": "17:00"}],
+                "slot_minutes": 45,
+                "default_meeting_link": "https://meet.google.com/ech-osen-se2",
+            },
         ]
-        self.stdout.write(f"  Created {len(clinicians)} clinicians")
+        clinicians = []
+        for spec in CLINICIANS:
+            user = User.objects.create_user(
+                email=spec["email"], password=DEMO_PASSWORD, full_name=spec["name"],
+                role=Role.CLINICIAN, locale="en",
+            )
+            ClinicianProfile.objects.create(
+                user=user,
+                specialization=spec["specialization"],
+                qualifications=spec["qualifications"],
+                years_experience=spec["years_experience"],
+                bio=spec["bio"],
+                working_days=spec["working_days"],
+                working_hours=spec["working_hours"],
+                slot_minutes=spec["slot_minutes"],
+                default_meeting_link=spec["default_meeting_link"],
+            )
+            clinicians.append(user)
+        self.stdout.write(f"  Created {len(clinicians)} clinicians with schedules")
 
         totals = {"assessments": 0, "diary": 0, "sessions": 0}
 
@@ -366,9 +471,13 @@ class Command(BaseCommand):
                 email=profile["email"], password=DEMO_PASSWORD, full_name=profile["name"],
                 role=Role.PATIENT, locale=profile.get("locale", "en"),
             )
+            # Every fourth patient is left unassigned. Patients are not routed to
+            # a doctor automatically any more — they choose one when they book —
+            # so the cohort has to contain people who have not chosen yet, or the
+            # doctor-selection path is never exercised by the demo.
             patient = Patient.objects.create(
                 user=user,
-                clinician=clinicians[index % len(clinicians)],
+                clinician=None if index % 4 == 3 else clinicians[index % len(clinicians)],
                 mrn=f"ESA-2026-{index + 1:05d}",
                 date_of_birth=date.today() - timedelta(days=int(profile["age"] * 365.25)),
                 sex=profile["sex"],
@@ -392,8 +501,15 @@ class Command(BaseCommand):
             n_diary = self.build_diary(patient, profile)
 
             assessments = []
-            for spec in profile["series"]:
-                assessment = self.build_assessment(patient, spec, profile)
+            # Only the most recent assessment uses the five-item short form —
+            # which is exactly what the record looks like after the change went
+            # live. It also means the demo exercises both scoring paths and both
+            # report layouts rather than only the new one.
+            last_index = len(profile["series"]) - 1
+            for index, spec in enumerate(profile["series"]):
+                assessment = self.build_assessment(
+                    patient, spec, profile, short_form=index == last_index
+                )
                 finalise_assessment(patient, assessment)
                 assessments.append(assessment)
                 totals["assessments"] += 1
@@ -413,17 +529,19 @@ class Command(BaseCommand):
                     times_of_day=["21:30"] if "nocte" in drug.lower() else ["08:00"],
                     notes="Seeded reminder.",
                 )
-            Appointment.objects.create(
-                patient=patient, clinician=patient.clinician,
-                scheduled_for=timezone.now() + timedelta(days=rng.randint(3, 45), hours=rng.randint(9, 16)),
-                kind="follow_up", modality=rng.choice(["teleaudiology", "in_person"]),
-                notes="Review THI, diary trend and therapy adherence.",
-            )
-            ClinicalNote.objects.create(
-                patient=patient, clinician=patient.clinician,
-                created_at=timezone.now() - timedelta(days=rng.randint(2, 40)),
-                body=f"Initial consultation. {profile.get('notes', '')}",
-            )
+            # Seeded onto a real slot in the clinician's pattern. An appointment
+            # at 14:37 would be unreachable from the booking UI and would make
+            # the console disagree with the schedule it sits next to.
+            self._seed_appointment(patient, rng)
+            # A note is written by a clinician, so a patient who has not chosen
+            # one yet has none — the record reflects that rather than inventing
+            # an author.
+            if patient.clinician is not None:
+                ClinicalNote.objects.create(
+                    patient=patient, clinician=patient.clinician,
+                    created_at=timezone.now() - timedelta(days=rng.randint(2, 40)),
+                    body=f"Initial consultation. {profile.get('notes', '')}",
+                )
 
             totals["diary"] += n_diary
             totals["sessions"] += n_sessions
@@ -450,7 +568,7 @@ class Command(BaseCommand):
         )
 
     # -- builders ----------------------------------------------------------- #
-    def build_assessment(self, patient: Patient, spec: dict, profile: dict) -> Assessment:
+    def build_assessment(self, patient: Patient, spec: dict, profile: dict, *, short_form: bool = False) -> Assessment:
         created = timezone.now() - timedelta(days=spec["days_ago"])
         vas = spec.get("vas", [5, 5, 5, 5])
         pitch = spec.get("pitch")
@@ -503,7 +621,7 @@ class Command(BaseCommand):
             tinnitus_bandwidth=spec.get("bandwidth", "narrowband"),
             ldl_left=(profile.get("ldl") or [None, None])[0],
             ldl_right=(profile.get("ldl") or [None, None])[1],
-            thi_items=thi_items_for(spec["thi"]),
+            thi_items=thi_short_items_for(spec["thi"]) if short_form else thi_items_for(spec["thi"]),
             vas_loudness=vas[0], vas_annoyance=vas[1], vas_awareness=vas[2], vas_sleep_interference=vas[3],
             psqi_items=psqi_items_for(spec["psqi"], tinnitus_sleep=2 if vas[3] >= 4 else 1)
             if spec["psqi"] >= 6 else {},

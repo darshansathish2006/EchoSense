@@ -1,4 +1,11 @@
-"""Content for the counselling assistant.
+"""Content for the Everyday Assistant Companion.
+
+The assistant's name is a product name, so it stays in English in every locale
+rather than being translated. The Tamil, Hindi and Telugu greetings still carry
+the older *descriptive* phrasing ("EchoSense counselling assistant") because
+substituting a proper noun into those sentences changes the case marking, and
+guessing at that in a clinical product is worse than leaving an accurate
+description in place. Flagged for a native-speaker pass.
 
 Separated from the routing logic so a clinician can review and edit what the
 assistant *says* without touching how it decides what to say - which is the only
@@ -315,7 +322,7 @@ INTENTS: dict[str, dict[str, Any]] = {
 # --------------------------------------------------------------------------- #
 RESPONSES: dict[str, dict[str, str]] = {
     "greeting": {
-        "en": "Hello{name_suffix}. I am the EchoSense counselling assistant — available any time, "
+        "en": "Hello{name_suffix}. I am the EchoSense Everyday Assistant Companion — available any time, "
               "including the hours when tinnitus is usually worst.\n\n"
               "I can help you with:\n"
               "- Understanding what your test results mean\n"
@@ -336,10 +343,10 @@ RESPONSES: dict[str, dict[str, str]] = {
         "te": "నమస్కారం{name_suffix}. నేను EchoSense సలహా సహాయకుడిని — ఎప్పుడైనా అందుబాటులో ఉంటాను.\n\n"
               "నేను సహాయం చేయగలను:\n- మీ పరీక్ష ఫలితాలను అర్థం చేసుకోవడంలో\n- రాత్రి నిద్రపోవడంలో\n"
               "- శ్వాస వ్యాయామంతో ప్రశాంతత పొందడంలో\n- సౌండ్ థెరపీ ఉపయోగించడంలో\n\nఇప్పుడు మీ మనసులో ఏమి ఉంది?",
-        "es": "Hola{name_suffix}. Soy el asistente de consejeria de EchoSense, disponible a cualquier hora.\n\n"
+        "es": "Hola{name_suffix}. Soy el Everyday Assistant Companion de EchoSense, disponible a cualquier hora.\n\n"
               "Puedo ayudarte con: entender tus resultados, dormir cuando el zumbido es fuerte, un ejercicio "
               "de respiracion, usar bien tu terapia de sonido y proteger tu audicion.\n\nQue te preocupa ahora?",
-        "fr": "Bonjour{name_suffix}. Je suis l'assistant de conseil EchoSense, disponible a toute heure.\n\n"
+        "fr": "Bonjour{name_suffix}. Je suis l'Everyday Assistant Companion d'EchoSense, disponible a toute heure.\n\n"
               "Je peux vous aider a comprendre vos resultats, a dormir, avec un exercice de respiration, "
               "a bien utiliser votre therapie sonore et a proteger votre audition.\n\nQu'est-ce qui vous preoccupe ?",
     },

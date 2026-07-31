@@ -422,6 +422,50 @@ class MedicationReminder(models.Model):
         ordering = ["created_at"]
 
 
+class ClinicianProfile(models.Model):
+    """A clinician's bookable availability.
+
+    Separate from ``User`` so the identity model stays about authentication. The
+    working pattern is stored as a rule (which weekdays, which windows within a
+    day, how long a slot is) rather than as materialised slot rows: a year of
+    30-minute slots per clinician is ~4,000 rows that exist only to be mostly
+    empty, and every change to the pattern would have to rewrite them. Slots are
+    generated on demand and subtracted against real appointments.
+    """
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="clinician_profile")
+    specialization = models.CharField(max_length=96, blank=True, default="")
+    qualifications = models.CharField(max_length=160, blank=True, default="")
+    # Nullable rather than defaulting to 0: a profile that has not been filled in
+    # is not a clinician with no experience, and a patient comparing doctors must
+    # not be shown "0 years" for a missing value.
+    years_experience = models.IntegerField(null=True, blank=True)
+    bio = models.TextField(blank=True, default="")
+    # Set false to take a clinician out of the patient-facing directory without
+    # deleting them or disturbing their existing caseload.
+    accepting_patients = models.BooleanField(default=True)
+
+    # ISO weekday numbers, Monday = 1 … Sunday = 7, matching `date.isoweekday()`
+    # so no off-by-one conversion is needed at the point of use.
+    working_days = models.JSONField(default=list, blank=True)
+    # [{"start": "09:00", "end": "13:00"}, …] — local wall-clock, in TIME_ZONE.
+    working_hours = models.JSONField(default=list, blank=True)
+    slot_minutes = models.IntegerField(default=30)
+    # Longest a patient can book ahead. Stops a booking landing a year out where
+    # nobody is looking at the calendar.
+    booking_horizon_days = models.IntegerField(default=30)
+
+    # Reused for appointments with no per-appointment link set.
+    default_meeting_link = models.URLField(blank=True, default="")
+
+    class Meta:
+        db_table = "clinician_profiles"
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"{self.user.full_name} — {self.specialization or 'Audiology'}"
+
+
 class Appointment(models.Model):
     patient = models.ForeignKey(Patient, on_delete=models.CASCADE, related_name="appointments", db_index=True)
     clinician = models.ForeignKey(User, on_delete=models.CASCADE, related_name="appointments", db_index=True)
@@ -430,10 +474,25 @@ class Appointment(models.Model):
     modality = models.CharField(max_length=24, default="teleaudiology")
     status = models.CharField(max_length=24, default="scheduled")
     notes = models.TextField(blank=True, default="")
+    # Set by the clinician before the consultation. Blank means "not issued yet",
+    # which the patient-facing screen reports rather than hiding.
+    meeting_link = models.URLField(blank=True, default="")
 
     class Meta:
         db_table = "appointments"
         ordering = ["scheduled_for"]
+        constraints = [
+            # A clinician cannot be in two consultations at once. Enforced in the
+            # database rather than only in the booking view, because two requests
+            # arriving together both pass a "is this slot free?" read before
+            # either writes. Cancelled slots are excluded so a cancellation
+            # genuinely frees the time.
+            models.UniqueConstraint(
+                fields=["clinician", "scheduled_for"],
+                condition=~models.Q(status="cancelled"),
+                name="uniq_clinician_slot_active",
+            )
+        ]
 
 
 class ClinicalNote(models.Model):

@@ -15,14 +15,15 @@ import hashlib
 import io
 import json
 import threading
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import date, date as Date, datetime, timedelta
+from typing import Any, Sequence
 
 from django.conf import settings as dj_settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
@@ -58,6 +59,7 @@ from .models import (
     AuditLog,
     ChatMessage,
     ClinicalNote,
+    ClinicianProfile,
     DiaryEntry,
     MedicationReminder,
     Patient,
@@ -67,7 +69,13 @@ from .models import (
     TherapySession,
     User,
 )
-from .permissions import IsClinician, assert_clinician_access, resolve_patient, visible_patients
+from .permissions import (
+    IsClinician,
+    assert_clinician_access,
+    caseload_patients,
+    resolve_patient,
+    visible_patients,
+)
 from .serializers import (
     AlertSerializer,
     AppointmentSerializer,
@@ -86,6 +94,7 @@ from .serializers import (
     WhatIfSerializer,
 )
 from .services import analysis as svc
+from .services import scheduling as sched
 from .services.monitoring import check_diary_alerts, diary_analytics, sync_alerts, trigger_correlation, triage_score
 
 
@@ -1226,16 +1235,390 @@ def chat_history(request):
 
 
 # --------------------------------------------------------------------------- #
+# Consultation (patient-facing)
+# --------------------------------------------------------------------------- #
+# The clinician endpoints below read the same two models, but from the other
+# direction: `appointments` is filtered by `clinician=request.user` and is gated
+# on `IsClinician`, so a patient could never see their own appointment through
+# it. Rather than widen that permission — which would also expose every *other*
+# patient on the clinician's list — these are separate views scoped through
+# `resolve_patient`, the same single chokepoint every other patient-facing
+# endpoint uses. Clinician authorisation is untouched.
+CONSULTATION_KINDS = ["follow_up", "review", "counselling", "fitting", "initial"]
+CONSULTATION_MODALITIES = ["teleaudiology", "in_person", "telephone"]
+
+
+# How long before and after the start a video consultation counts as "now".
+# The early window is deliberately generous: patients join a few minutes ahead,
+# and a button that only appears on the stroke of the hour reads as broken.
+JOIN_OPENS_MINUTES = 10
+
+
+def _meeting_link_for(appointment: Appointment) -> str:
+    """The per-appointment link, falling back to the clinician's standing room."""
+    if appointment.meeting_link:
+        return appointment.meeting_link
+    profile = getattr(appointment.clinician, "clinician_profile", None)
+    return (profile.default_meeting_link if profile else "") or ""
+
+
+def _appointment_payload(appointment: Appointment) -> dict[str, Any]:
+    """One appointment, with the join window resolved server-side.
+
+    The client is told *whether* it can join, not the rules for working it out.
+    Two clients computing "is it time yet?" from a start time and their own clock
+    is how a patient ends up staring at a disabled button during their
+    appointment because their laptop clock drifted.
+    """
+    profile = getattr(appointment.clinician, "clinician_profile", None)
+    minutes = max(5, int(profile.slot_minutes)) if profile else 30
+    now = timezone.now()
+    opens = appointment.scheduled_for - timedelta(minutes=JOIN_OPENS_MINUTES)
+    closes = appointment.scheduled_for + timedelta(minutes=minutes)
+    link = _meeting_link_for(appointment)
+    is_online = appointment.modality == "teleaudiology"
+    live = is_online and appointment.status == "scheduled" and opens <= now <= closes
+
+    return {
+        "id": appointment.id,
+        "scheduled_for": appointment.scheduled_for.isoformat(),
+        "ends_at": closes.isoformat(),
+        "kind": appointment.kind,
+        "modality": appointment.modality,
+        "status": appointment.status,
+        "notes": appointment.notes,
+        "clinician_name": appointment.clinician.full_name if appointment.clinician_id else None,
+        "duration_minutes": minutes,
+        "meeting_link": link,
+        "has_meeting_link": bool(link),
+        # `can_join` is the only thing the UI should gate the button on.
+        "can_join": bool(live and link),
+        "join_opens_at": opens.isoformat() if is_online else None,
+        "is_online": is_online,
+    }
+
+
+@api_view(["GET"])
+def consultation(request):
+    """Everything a patient needs about their care team on one screen.
+
+    Deliberately assembled server-side rather than by the client stitching four
+    calls together: the patient view of "my next appointment" has to agree with
+    the clinician's, and two clients deriving it independently is how those
+    drift apart.
+    """
+    patient = resolve_patient(request)
+    now = timezone.now()
+
+    appointments_qs = list(
+        Appointment.objects.filter(patient=patient).select_related("clinician").order_by("scheduled_for")
+    )
+    # "Upcoming" is future *and* not already closed out — a cancelled slot next
+    # week is not something to show a patient as their next appointment.
+    upcoming = [
+        a for a in appointments_qs if a.scheduled_for >= now and a.status in {"scheduled", "requested"}
+    ]
+    history = [a for a in reversed(appointments_qs) if a not in upcoming]
+
+    notes = ClinicalNote.objects.filter(patient=patient).select_related("clinician").order_by("-created_at")[:8]
+
+    latest = (
+        Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE)
+        .order_by("-created_at")
+        .first()
+    )
+    prescription = active_prescription(patient)
+
+    # Follow-up recommendations, in the order a patient would act on them: the
+    # safety ones first, then the plan review date, then the routine cadence.
+    recommendations: list[dict[str, str]] = []
+    for alert in Alert.objects.filter(patient=patient, acknowledged_at__isnull=True).order_by("-created_at")[:4]:
+        if alert.urgency in {"emergency", "urgent", "soon"}:
+            recommendations.append(
+                {"urgency": alert.urgency, "title": alert.title, "detail": alert.detail}
+            )
+    if prescription:
+        due = prescription.created_at + timedelta(days=prescription.review_after_days)
+        recommendations.append(
+            {
+                "urgency": "routine" if due >= now else "soon",
+                "title": "Therapy plan review",
+                "detail": (
+                    f"Your programme was written to be reviewed after {prescription.review_after_days} days"
+                    f" — that was due {due.date().isoformat()}."
+                    if due < now
+                    else f"Your programme is due for review on {due.date().isoformat()}."
+                ),
+            }
+        )
+    if not upcoming:
+        recommendations.append(
+            {
+                "urgency": "routine",
+                "title": "No appointment booked",
+                "detail": "Request one below and your clinician will confirm a time.",
+            }
+        )
+
+    clinician_block: dict[str, Any] = {
+        "id": patient.clinician_id,
+        "name": patient.clinician.full_name if patient.clinician_id else None,
+        "email": patient.clinician.email if patient.clinician_id else None,
+        "assigned": patient.clinician_id is not None,
+    }
+    if patient.clinician_id:
+        clinician_block.update(sched.profile_payload(patient.clinician))
+
+    return Response(
+        {
+            "clinician": clinician_block,
+            "upcoming": [_appointment_payload(a) for a in upcoming],
+            "history": [_appointment_payload(a) for a in history],
+            "notes": [
+                {
+                    "id": n.id,
+                    "created_at": n.created_at.isoformat(),
+                    "body": n.body,
+                    "clinician_name": n.clinician.full_name if n.clinician_id else None,
+                    "ai_draft": n.ai_draft,
+                }
+                for n in notes
+            ],
+            "recommendations": recommendations,
+            "summary": {
+                "assessment_date": latest.created_at.date().isoformat() if latest else None,
+                "thi_score": latest.thi_score if latest else None,
+                "thi_grade": latest.thi_grade if latest else None,
+                "hearing_grade": latest.hearing_grade if latest else None,
+                "laterality": patient.laterality or None,
+                "plan_active": prescription is not None,
+                "plan_blocks": len(prescription.program) if prescription else 0,
+                "daily_minutes_target": prescription.daily_minutes_target if prescription else None,
+                "review_after_days": prescription.review_after_days if prescription else None,
+            },
+            "treatment_recommendations": list(prescription.rationale) if prescription else [],
+            "options": {"kinds": CONSULTATION_KINDS, "modalities": CONSULTATION_MODALITIES},
+        }
+    )
+
+
+@api_view(["GET"])
+def consultation_doctors(request):
+    """The doctors a patient can choose between, with availability to compare.
+
+    Patients are never silently routed to a clinician: booking starts here, with
+    every accepting clinician side by side, and the patient picks. Their existing
+    clinician (if they have one) is flagged rather than pre-selected, so
+    continuity is visible without being imposed.
+    """
+    patient = resolve_patient(request)
+    return Response(
+        {
+            "current_clinician_id": patient.clinician_id,
+            "doctors": sched.directory(),
+        }
+    )
+
+
+def _bookable_clinician(request, patient) -> User | None:
+    """Resolve the clinician a request is about: explicit choice, else current."""
+    raw = request.query_params.get("clinician_id") or request.data.get("clinician_id")
+    if raw:
+        try:
+            chosen = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return (
+            User.objects.select_related("clinician_profile")
+            .filter(pk=chosen, role=Role.CLINICIAN, is_active=True)
+            .first()
+        )
+    return patient.clinician
+
+
+@api_view(["GET"])
+def consultation_slots(request):
+    """Bookable slots for a chosen clinician.
+
+    `?clinician_id=` selects the doctor; without it the patient's current one is
+    used, so the consultation screen still works for someone who already has a
+    care relationship. `?date=YYYY-MM-DD` returns one day, otherwise the whole
+    booking horizon — a calendar can then show which days have capacity without
+    a request per day.
+    """
+    patient = resolve_patient(request)
+    clinician = _bookable_clinician(request, patient)
+    if clinician is None:
+        return Response({"clinician": None, "days": []})
+
+    raw = request.query_params.get("date")
+    if raw:
+        try:
+            day = Date.fromisoformat(raw)
+        except ValueError:
+            return Response({"detail": "date must be YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+        slots = sched.day_slots(clinician, day)
+        days = [
+            {
+                "date": day.isoformat(),
+                "weekday": sched.WEEKDAY_NAMES[day.isoweekday()],
+                "working": day.isoweekday() in sched.working_days(sched.profile_for(clinician)),
+                "slots": slots,
+                "open_count": sum(1 for s in slots if s["available"]),
+            }
+        ]
+    else:
+        days = sched.availability(clinician)
+
+    return Response({"clinician": sched.profile_payload(clinician), "days": days})
+
+
+@api_view(["POST"])
+@transaction.atomic
+def consultation_request(request):
+    """Book a consultation slot with the assigned clinician.
+
+    Written as an `Appointment` with `status="requested"` rather than a separate
+    request model, so it lands directly in the clinician's existing appointment
+    list instead of a queue nobody is looking at. The clinician confirms by
+    moving it to `scheduled`.
+
+    Three things are refused, in the order a patient would hit them: a time that
+    is not a real slot in the clinician's working pattern, a slot somebody else
+    already holds, and a second live booking by a patient who already has one.
+    The middle check is advisory — `Appointment`'s partial unique constraint is
+    what actually settles a race, and `IntegrityError` below is that constraint
+    firing, not a bug.
+    """
+    patient = resolve_patient(request)
+    clinician = _bookable_clinician(request, patient)
+    if clinician is None:
+        return Response(
+            {"detail": "Choose a doctor before booking."}, status=status.HTTP_400_BAD_REQUEST
+        )
+
+    raw = request.data.get("scheduled_for")
+    when = parse_datetime(str(raw)) if raw else None
+    if when is None:
+        return Response(
+            {"detail": "Choose a date and an available time."}, status=status.HTTP_400_BAD_REQUEST
+        )
+    if timezone.is_naive(when):
+        when = timezone.make_aware(when)
+    when = when.replace(second=0, microsecond=0)
+
+    if when < timezone.now():
+        return Response({"detail": "That time has already passed."}, status=status.HTTP_400_BAD_REQUEST)
+
+    profile = sched.profile_for(clinician)
+    horizon = timezone.localdate() + timedelta(days=max(1, int(profile.booking_horizon_days or 30)))
+    if timezone.localtime(when).date() > horizon:
+        return Response(
+            {"detail": f"Appointments can only be booked up to {profile.booking_horizon_days} days ahead."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not sched.slot_exists(clinician, when):
+        return Response(
+            {"detail": f"That time is not one of {clinician.full_name}'s consultation slots."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if Appointment.objects.filter(
+        clinician=clinician, scheduled_for=when, status__in=sched.BLOCKING_STATUSES
+    ).exists():
+        return Response(
+            {"detail": "That slot has just been taken. Please choose another time."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    # One live booking at a time. Without this a patient can quietly accumulate
+    # six slots and the clinician's week is gone.
+    existing = Appointment.objects.filter(
+        patient=patient, scheduled_for__gte=timezone.now(), status__in={"scheduled", "requested"}
+    ).first()
+    if existing is not None:
+        return Response(
+            {
+                "detail": "You already have an upcoming appointment. Cancel it before booking another.",
+                "appointment": _appointment_payload(existing),
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    kind = str(request.data.get("kind") or "follow_up")
+    modality = str(request.data.get("modality") or "teleaudiology")
+    if kind not in CONSULTATION_KINDS or modality not in CONSULTATION_MODALITIES:
+        return Response({"detail": "Unknown appointment type."}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        appointment = Appointment.objects.create(
+            patient=patient,
+            clinician=clinician,
+            scheduled_for=when,
+            kind=kind,
+            modality=modality,
+            status="requested",
+            notes=str(request.data.get("notes") or "")[:2000],
+        )
+    except IntegrityError:
+        return Response(
+            {"detail": "That slot has just been taken. Please choose another time."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    # The care relationship forms from the patient's choice. Only filled when
+    # empty — booking a one-off with a colleague must not silently transfer a
+    # patient off the clinician who has been treating them.
+    if patient.clinician_id is None:
+        patient.clinician = clinician
+        patient.save(update_fields=["clinician"])
+
+    audit(
+        request,
+        "consultation.request",
+        "appointment",
+        appointment.id,
+        patient_id=patient.id,
+        clinician_id=clinician.id,
+    )
+    return Response(_appointment_payload(appointment), status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+def consultation_cancel(request, appointment_id: int):
+    """Cancel one's own upcoming appointment, freeing the slot for someone else."""
+    patient = resolve_patient(request)
+    appointment = Appointment.objects.filter(pk=appointment_id, patient=patient).first()
+    if appointment is None:
+        return Response({"detail": "Appointment not found."}, status=status.HTTP_404_NOT_FOUND)
+    if appointment.scheduled_for < timezone.now():
+        return Response(
+            {"detail": "That appointment has already passed."}, status=status.HTTP_400_BAD_REQUEST
+        )
+
+    appointment.status = "cancelled"
+    appointment.save(update_fields=["status"])
+    audit(request, "consultation.cancel", "appointment", appointment.id, patient_id=patient.id)
+    return Response(_appointment_payload(appointment))
+
+
+# --------------------------------------------------------------------------- #
 # Clinician
 # --------------------------------------------------------------------------- #
 @api_view(["GET"])
 @permission_classes([IsClinician])
 def caseload(request):
-    """The whole caseload, triage-ranked — safety first by design."""
+    """This clinician's caseload, triage-ranked — safety first by design.
+
+    Scoped through `caseload_patients`, not `visible_patients`: the console is a
+    worklist, and every unassigned registration in the system appearing on it
+    made the ranking useless.
+    """
     rows: list[dict[str, Any]] = []
     today = date.today()
 
-    for patient in visible_patients(request.user):
+    for patient in caseload_patients(request.user):
         assessments_qs = list(
             Assessment.objects.filter(patient=patient, status=AssessmentStatus.COMPLETE).order_by(
                 "-created_at"
@@ -1311,6 +1694,54 @@ def caseload(request):
     return Response(rows)
 
 
+def _ear_model_inputs(assessments: Sequence[Assessment]) -> dict[str, Any] | None:
+    """Thresholds and matched pitch for the 3D cochlea, or None if unmeasured.
+
+    Takes the whole series, newest last, and picks the most recent assessment
+    that actually *has* an audiogram — not simply the most recent one. A patient
+    who abandons the hearing check on a later visit still has thresholds on file,
+    and reading only the newest record showed "no audiogram" for people with
+    three of them.
+
+    The matched pitch is resolved independently for the same reason: pitch
+    matching is optional, so the latest audiogram and the latest pitch match are
+    frequently on different assessments.
+
+    Prefers the worse ear. A clinician opening this wants to see the damage, and
+    defaulting to the right ear would hide a unilateral loss on the left half the
+    time.
+    """
+
+    def usable(assessment: Assessment) -> dict[str, dict[str, Any]] | None:
+        audiogram = assessment.audiogram or {}
+        left, right = audiogram.get("left") or {}, audiogram.get("right") or {}
+        return {"left": left, "right": right} if (left or right) else None
+
+    source = next(((a, ears) for a in reversed(list(assessments)) if (ears := usable(a))), None)
+    if source is None:
+        return None
+    assessment, ears = source
+
+    def mean(values: dict[str, Any]) -> float:
+        numeric = [float(v) for v in values.values() if isinstance(v, (int, float))]
+        return sum(numeric) / len(numeric) if numeric else -1.0
+
+    ear = "left" if mean(ears["left"]) > mean(ears["right"]) else "right"
+    pitch = next(
+        (a.pitch_match_hz for a in reversed(list(assessments)) if a.pitch_match_hz), None
+    )
+    return {
+        "ear": ear,
+        "thresholds": ears[ear],
+        "pitch_match_hz": pitch,
+        "hearing_grade": assessment.hearing_grade,
+        "assessment_id": assessment.id,
+        # Surfaced so the UI can say "from your March hearing check" rather than
+        # implying the cochlea reflects the assessment currently on screen.
+        "measured_at": assessment.created_at.date().isoformat(),
+    }
+
+
 @api_view(["GET"])
 @permission_classes([IsClinician])
 def patient_overview(request, patient_id: int):
@@ -1366,6 +1797,11 @@ def patient_overview(request, patient_id: int):
             "thi_change": change,
             "assessment_count": len(assessments_qs),
             "latest_assessment_id": assessments_qs[-1].id if assessments_qs else None,
+            # Enough to render this patient's cochlea in the console without a
+            # second round trip or scoping the session to them. The 3D model
+            # needs one ear's thresholds and the matched pitch; sending the whole
+            # assessment for that would be most of a report per patient card.
+            "ear_model": _ear_model_inputs(assessments_qs),
             "prescriptions": [
                 {
                     "id": p.id,
@@ -1404,7 +1840,9 @@ def patient_overview(request, patient_id: int):
 @api_view(["GET"])
 @permission_classes([IsClinician])
 def alerts(request):
-    patient_ids = list(visible_patients(request.user).values_list("id", flat=True))
+    # Caseload-scoped, matching the console: an alert about a patient this
+    # clinician is not treating is noise they cannot act on.
+    patient_ids = list(caseload_patients(request.user).values_list("id", flat=True))
     if not patient_ids:
         return Response([])
     queryset = Alert.objects.filter(patient_id__in=patient_ids).select_related("patient__user")
@@ -1450,10 +1888,171 @@ def appointments(request):
         audit(request, "appointment.create", "appointment", appointment.id, patient_id=patient.id)
         return Response(AppointmentSerializer(appointment).data, status=status.HTTP_201_CREATED)
 
-    queryset = Appointment.objects.filter(clinician=request.user).select_related("patient__user")
+    queryset = Appointment.objects.filter(clinician=request.user).select_related(
+        "patient__user", "clinician__clinician_profile"
+    )
     if request.query_params.get("upcoming_only", "true") != "false":
         queryset = queryset.filter(scheduled_for__gte=timezone.now())
-    return Response(AppointmentSerializer(queryset.order_by("scheduled_for"), many=True).data)
+    # `_appointment_payload` rather than the serializer: the console needs the
+    # meeting link and the resolved join window, and deriving those in two places
+    # is how the clinician's view of "is this live?" drifts from the patient's.
+    return Response(
+        [
+            {
+                **_appointment_payload(a),
+                "patient_id": a.patient_id,
+                "patient_name": a.patient.user.full_name,
+                "patient_mrn": a.patient.mrn,
+            }
+            for a in queryset.order_by("scheduled_for")
+        ]
+    )
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsClinician])
+def clinician_schedule(request):
+    """The clinician's own working pattern, and today's remaining capacity.
+
+    PATCH edits the pattern. Writing the profile row lazily here rather than on
+    read keeps GET side-effect free while still meaning a clinician who has never
+    touched their schedule is bookable on sensible defaults.
+    """
+    if request.method == "PATCH":
+        profile, _ = ClinicianProfile.objects.get_or_create(
+            user=request.user,
+            defaults={
+                "specialization": sched.DEFAULT_SPECIALIZATION,
+                "working_days": list(sched.DEFAULT_WORKING_DAYS),
+                "working_hours": [dict(w) for w in sched.DEFAULT_WORKING_HOURS],
+            },
+        )
+        data = request.data
+        if "specialization" in data:
+            profile.specialization = str(data["specialization"])[:96]
+        if "qualifications" in data:
+            profile.qualifications = str(data["qualifications"])[:160]
+        if "default_meeting_link" in data:
+            link = str(data["default_meeting_link"]).strip()
+            if link and not _is_meeting_url(link):
+                return Response({"detail": MEETING_URL_ERROR}, status=status.HTTP_400_BAD_REQUEST)
+            profile.default_meeting_link = link
+        if isinstance(data.get("working_days"), list):
+            days = sorted({int(d) for d in data["working_days"] if str(d).isdigit() and 1 <= int(d) <= 7})
+            if not days:
+                return Response(
+                    {"detail": "Select at least one working day."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            profile.working_days = days
+        if isinstance(data.get("working_hours"), list):
+            profile.working_hours = data["working_hours"]
+            # Normalise through the same validator the slot generator uses, so an
+            # unparseable window is rejected here instead of silently vanishing
+            # from the schedule later.
+            if not sched.working_windows(profile):
+                return Response(
+                    {"detail": "Working hours must be HH:MM ranges with start before end."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            profile.working_hours = sched.working_windows(profile)
+        if "slot_minutes" in data:
+            try:
+                profile.slot_minutes = max(5, min(180, int(data["slot_minutes"])))
+            except (TypeError, ValueError):
+                return Response({"detail": "slot_minutes must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+        profile.save()
+        audit(request, "clinician.schedule_update", "clinician", request.user.id)
+
+    profile_data = sched.profile_payload(request.user)
+    today = timezone.localdate()
+    return Response(
+        {
+            "profile": {
+                **profile_data,
+                "default_meeting_link": sched.profile_for(request.user).default_meeting_link or "",
+            },
+            "today": {
+                "date": today.isoformat(),
+                "weekday": sched.WEEKDAY_NAMES[today.isoweekday()],
+                "slots": sched.day_slots(request.user, today, include_past=True),
+            },
+            "upcoming_days": sched.availability(request.user, days=14),
+        }
+    )
+
+
+MEETING_URL_ERROR = "Enter a valid https:// meeting link (Google Meet, Zoom or Teams)."
+
+
+def _is_meeting_url(value: str) -> bool:
+    """Accept an https URL from a known conferencing host.
+
+    Deliberately not a general URL check: this link is shown to a patient as
+    "join your consultation", and pasting an arbitrary http address there is
+    either a mistake or a phishing vector.
+    """
+    if not value.startswith("https://"):
+        return False
+    host = value[len("https://"):].split("/", 1)[0].lower().split("@")[-1]
+    allowed = ("meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com")
+    return any(host == h or host.endswith("." + h) for h in allowed)
+
+
+@api_view(["PATCH"])
+@permission_classes([IsClinician])
+def clinician_appointment_detail(request, appointment_id: int):
+    """Set the meeting link, move the status, or amend the notes.
+
+    This is the confirm step for a patient-requested slot: `status="requested"`
+    to `"scheduled"`. The link can be set at any point before the consultation
+    and edited afterwards, because in practice a room gets recreated.
+    """
+    appointment = (
+        Appointment.objects.select_related("patient__user", "clinician").filter(pk=appointment_id).first()
+    )
+    if appointment is None:
+        return Response({"detail": "Appointment not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, appointment.patient)
+
+    changed: list[str] = []
+    if "meeting_link" in request.data:
+        link = str(request.data["meeting_link"]).strip()
+        if link and not _is_meeting_url(link):
+            return Response({"detail": MEETING_URL_ERROR}, status=status.HTTP_400_BAD_REQUEST)
+        appointment.meeting_link = link
+        changed.append("meeting_link")
+    if "status" in request.data:
+        new_status = str(request.data["status"])
+        if new_status not in APPOINTMENT_STATUSES:
+            return Response({"detail": "Unknown appointment status."}, status=status.HTTP_400_BAD_REQUEST)
+        appointment.status = new_status
+        changed.append("status")
+    if "notes" in request.data:
+        appointment.notes = str(request.data["notes"])[:2000]
+        changed.append("notes")
+
+    if not changed:
+        return Response({"detail": "Nothing to update."}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        appointment.save(update_fields=changed)
+    except IntegrityError:
+        # Reinstating a cancelled appointment whose slot was taken meanwhile.
+        return Response(
+            {"detail": "That slot is now held by another appointment."}, status=status.HTTP_409_CONFLICT
+        )
+    audit(
+        request,
+        "appointment.update",
+        "appointment",
+        appointment.id,
+        patient_id=appointment.patient_id,
+        fields=changed,
+    )
+    return Response({**_appointment_payload(appointment), "patient_name": appointment.patient.user.full_name})
+
+
+APPOINTMENT_STATUSES = {"requested", "scheduled", "completed", "cancelled", "no_show"}
 
 
 @api_view(["POST"])
@@ -1492,7 +2091,7 @@ def patient_assign(request, patient_id: int):
 @permission_classes([IsClinician])
 def cohort(request):
     """Service-level analytics. Only consented patients enter the distributions."""
-    patients = list(visible_patients(request.user))
+    patients = list(caseload_patients(request.user))
     if not patients:
         return Response({"n_patients": 0})
 
@@ -2074,7 +2673,7 @@ def index(request):
                 "AI-assisted assessment (adaptive audiometry, optional psychoacoustics, stepped screening)",
                 "Predictive engine with per-patient Shapley explanations",
                 "Personalised sound therapy generator with spectral verification",
-                "Multilingual counselling assistant with crisis escalation",
+                "Multilingual Everyday Assistant Companion with crisis escalation",
                 "Daily symptom monitoring with trigger correlation",
                 "Interactive 3D ear model education content",
                 "Clinician dashboard with safety-first triage",

@@ -8,7 +8,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
-import { Brand, Chip, Field, Loading, Panel, ThemeToggle, useAsync } from "../components/ui";
+import { Brand, Field, Loading, Panel, ThemeToggle, useAsync } from "../components/ui";
 import { IconChat, IconEar, IconTrend, IconWave } from "../components/icons";
 
 const FEATURES = [
@@ -74,11 +74,6 @@ export default function Login() {
         <div className="topbar__inner">
           <Brand />
           <span className="spacer" />
-          {health.data && (
-            <Chip tone={health.data.models?.available ? "ok" : "warn"} dot>
-              {health.data.models?.available ? "models loaded" : "models not trained"}
-            </Chip>
-          )}
           <ThemeToggle />
         </div>
       </header>
@@ -112,10 +107,6 @@ export default function Login() {
               ))}
             </div>
 
-            <p className="meta" style={{ maxWidth: "58ch" }}>
-              A clinical decision-support prototype. Browser hearing tests are screening estimates, not a
-              substitute for a sound booth — and the app says so wherever a number appears.
-            </p>
           </div>
 
           {/* -- auth -------------------------------------------------------- */}
@@ -257,8 +248,8 @@ export default function Login() {
             {demo.data && !demo.data.seeded && (
               <Panel tone="warn" tight>
                 <p className="meta">
-                  No demo data found. Run <code>python -m app.seed --reset</code> in the backend directory to
-                  create the demonstration cohort.
+                  No demo data found. Run <code>npm run seed</code> from the project root to create the
+                  demonstration cohort.
                 </p>
               </Panel>
             )}
@@ -267,7 +258,7 @@ export default function Login() {
               <Panel tone="crit" tight>
                 <p className="meta">
                   Cannot reach the API at <code>127.0.0.1:8000</code>. Start it with{" "}
-                  <code>uvicorn app.main:app --port 8000</code>.
+                  <code>npm run dev</code>.
                 </p>
                 <p className="meta dim" style={{ marginTop: "var(--s2)" }}>
                   {health.error instanceof Error ? health.error.message : String(health.error)}

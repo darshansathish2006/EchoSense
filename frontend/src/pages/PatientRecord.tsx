@@ -7,7 +7,7 @@
  * editable field with a signature step, never filed automatically.
  */
 
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
@@ -26,6 +26,9 @@ import {
   useAsync,
 } from "../components/ui";
 import { Audiogram, ChartLegend, ShapWaterfall, TrendChart } from "../components/charts";
+
+// Three.js only loads when a clinician actually opens a record.
+const EarModel = lazy(() => import("../components/EarModel"));
 
 export default function PatientRecord() {
   const { id } = useParams<{ id: string }>();
@@ -471,6 +474,24 @@ export default function PatientRecord() {
             </div>
           </Panel>
 
+          {/* The cochlea belongs on the record, not one click away: the point of
+              it is to be on screen while the clinician is talking the patient
+              through their own thresholds. */}
+          <Panel title="Their cochlea" headPlain tight>
+            <Suspense fallback={<Loading label="Loading 3D model" rows={2} />}>
+              <EarModel
+                thresholds={overview.data.ear_model?.thresholds}
+                pitchHz={overview.data.ear_model?.pitch_match_hz}
+                ear={overview.data.ear_model?.ear}
+                height={260}
+              />
+            </Suspense>
+            <p className="meta" style={{ marginTop: "var(--s2)" }}>
+              Drag to rotate. Hair cells are placed by the Greenwood function and coloured by this
+              patient's own thresholds; the marker is their matched percept.
+            </p>
+          </Panel>
+
           <Panel title="Patient screens" headPlain tight>
             <div className="stack stack-2">
               <p className="meta">
@@ -479,9 +500,9 @@ export default function PatientRecord() {
               </p>
               {[
                 ["/", "Overview"],
-                ["/diary", "Diary"],
                 ["/therapy", "Therapy"],
                 ["/support", "Support chat"],
+                ["/consultation", "Doctor consultation"],
               ].map(([to, label]) => (
                 <button key={to} type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate(to)}>
                   {label}

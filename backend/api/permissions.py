@@ -56,10 +56,38 @@ def assert_clinician_access(user, patient: Patient) -> Patient:
 
 
 def visible_patients(user):
-    """Caseload queryset: assigned plus unassigned for clinicians, all for admins."""
+    """Patients a clinician is *permitted* to act on: assigned, plus unassigned.
+
+    Unassigned patients are included because somebody has to be able to pick up a
+    new registration; `assert_clinician_access` applies the same rule, so the two
+    stay consistent.
+
+    This is an authorisation boundary, not a worklist — see `caseload_patients`
+    for what the console shows.
+    """
     queryset = Patient.objects.select_related("user", "clinician").all()
     if user.role == Role.CLINICIAN:
         from django.db.models import Q
 
         queryset = queryset.filter(Q(clinician=user) | Q(clinician__isnull=True))
+    return queryset.order_by("id")
+
+
+def caseload_patients(user):
+    """The clinician's actual worklist: their patients, and nobody else's.
+
+    Distinct from `visible_patients` on purpose. *May* see and *should be shown*
+    are different questions, and answering them with one query is what put every
+    unassigned registration on every clinician's console — a list that includes
+    people you are not treating is a list you stop reading.
+
+    Included: patients assigned to this clinician, plus anyone they have an
+    appointment with (a patient seen once but assigned elsewhere is still part of
+    this clinician's history and their notes have to stay reachable).
+    """
+    queryset = Patient.objects.select_related("user", "clinician").all()
+    if user.role == Role.CLINICIAN:
+        from django.db.models import Q
+
+        queryset = queryset.filter(Q(clinician=user) | Q(appointments__clinician=user)).distinct()
     return queryset.order_by("id")

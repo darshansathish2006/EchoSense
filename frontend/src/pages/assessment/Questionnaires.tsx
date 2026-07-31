@@ -1,7 +1,7 @@
 /**
  * Validated questionnaire runner, stepped.
  *
- * Everyone completes a **core battery of 38 items**: THI-25, four VAS scales,
+ * Everyone completes a **core battery of 18 items**: THI-5, four VAS scales,
  * GAD-2, PHQ-2, PSS-4 and one sleep-interference item. The long forms (GAD-7,
  * PSS-10, PSQI) are *offered* when their screener is positive.
  *
@@ -96,7 +96,7 @@ const ESCALATION: Record<string, { to: string; label: string; why: string }> = {
 
 const INTRO: Record<string, string> = {
   vas: "Four quick sliders about how your tinnitus is right now.",
-  thi: "Twenty-five short questions about how tinnitus affects your daily life. This is the score your clinician tracks over time — it is the one that responds to treatment.",
+  thi: "Five questions about how tinnitus affects your sleep, concentration, mood, anxiety and daily life. This is the score your clinician tracks over time — it is the one that responds to treatment.",
   sleep_screen: "One question about sleep.",
   gad2: "Two questions about how you have felt over the last two weeks.",
   phq2: "Two more, over the same two weeks.",
@@ -440,7 +440,7 @@ export default function Questionnaires({
               title={p.escalated ? "Added because your screening answer indicated it" : undefined}
             >
               <span className="steprail__n">
-                {p.answered}/{p.total} {p.complete ? "✓" : ""}
+                {p.answered}/{p.total} {p.complete && <IconCheck size={11} />}
               </span>
               <span className="steprail__label">
                 {p.escalated ? "+ " : ""}
@@ -578,10 +578,11 @@ export default function Questionnaires({
           <Panel tone="sunken" tight>
             <span className="label">Why so few questions?</span>
             <p className="meta" style={{ marginTop: "var(--s1)" }}>
-              Everyone answers a 38-item core. Longer anxiety, stress and sleep questionnaires are only
+              Everyone answers an 18-item core. Longer anxiety, stress and sleep questionnaires are only
               offered if your short answers indicate them — which is exactly how these instruments are
               designed to be used — and when they are, they only ask what has not already been asked.
-              You are not getting a lighter assessment; you are getting the right one.
+              You are not getting a lighter assessment; you are getting a shorter one that still covers
+              every domain that changes your treatment.
             </p>
             {unlocked.length > 0 && (
               <p className="row row--tight meta" style={{ marginTop: "var(--s2)", color: "var(--ok-ink)" }}>
@@ -593,11 +594,12 @@ export default function Questionnaires({
 
           {current === "thi" && (
             <Panel tone="sunken" tight>
-              <span className="label">Why the THI is worth the time</span>
+              <span className="label">What these five questions measure</span>
               <p className="meta" style={{ marginTop: "var(--s1)" }}>
-                It measures <em>handicap</em> — how much tinnitus interferes with your life — not loudness.
-                A drop of 7 points is a real clinical improvement, and it is the number your treatment is
-                judged against. It is the one questionnaire here that is never shortened.
+                <em>Handicap</em> — how much tinnitus interferes with your life — not loudness. Five items,
+                one each for sleep, concentration, anxiety, daily activities and mood, drawn from the
+                Tinnitus Handicap Inventory and scored onto its 0–100 scale so your score stays comparable
+                with any you had before.
               </p>
             </Panel>
           )}

@@ -12,6 +12,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useSession } from "../state/session";
 import { Chip, Disclosure, Panel } from "../components/ui";
 import {
   IconAlert,
@@ -63,17 +64,26 @@ const SECTIONS: Section[] = [
       {
         label: "The order to do things in",
         entry: {
-          what: "Assessment first, then your therapy plan appears automatically. After that, log a line in the diary each day. Support chat and the 3D ear model are there whenever you want them.",
+          what: "Assessment first, then your therapy plan appears automatically. After that it is the daily therapy blocks, rating your tinnitus before and after each one. The Everyday Assistant Companion and your Doctor consultation screen are there whenever you want them.",
           how: "Finishing an assessment triggers a single pipeline: instruments are scored, red flags are screened, the models predict, and a therapy prescription is generated and stored. Everything else reads from that.",
         },
       },
       {
         label: "Getting around",
         entry: {
-          what: "Everything is in the rail down the left: Overview, Assessment, Therapy, Diary, Support, Your ear, Results and this Guide. On a narrow screen the rail becomes a row of icons across the top.",
+          what: "Everything is in the rail down the left: Overview, Assessment, Therapy, Support, Doctor consultation, Results and this Guide. There is no separate 3D ear page — the model is inside your results, next to the audiogram it draws from. On a narrow screen the rail becomes a row of icons across the top.",
           how: "The theme switch and the ? that replays the tour for the current screen sit in the bar along the top. Both themes are fully supported — nothing is hidden or unreadable in either.",
           clinical:
-            "Clinicians see Caseload, Model card and Guide. Opening a patient from the caseload scopes the session to them and adds their patient-facing screens to the rail under their name, with a persistent banner and a one-click exit — so it is never ambiguous whose record is on screen.",
+            "Clinicians see Caseload and Guide. Opening a patient from the caseload scopes the session to them and adds Results — their clinical report — to the rail under their name, with a persistent banner and a one-click exit. Deliberately nothing else: Overview, Assessment, Therapy, Support and the patient's own booking screen are screens the patient drives, and a clinician acting inside them either fabricates data or reads private counselling history. Those routes redirect to the caseload.",
+        },
+      },
+      {
+        label: "Your overview screen",
+        entry: {
+          what: "A daily check-in, a line worth reading, and what has changed since your last assessment. It deliberately does not open with charts.",
+          how: "The check-in is one tap and is stored only on your own device — it is a nudge for you, not a measurement for your clinician. The comparison only calls something a change when it crosses the threshold where that instrument's change is real: 7 points on the handicap score, a full band elsewhere. Quick links to Therapy, Support and your Doctor consultation sit at the top of the screen.",
+          clinical:
+            "The trend charts, rolling means and diary analytics that used to occupy this screen were moved off it entirely, not hidden — patients opening a dashboard of numbers they cannot act on before 8am stopped opening it. The full analysis is unchanged and lives on Results and the caseload.",
         },
       },
       {
@@ -130,12 +140,12 @@ const SECTIONS: Section[] = [
       {
         label: "Step 3 — How it affects you",
         entry: {
-          what: "38 short questions about how tinnitus affects your life, sleep, mood and stress. That is the whole required set. If your answers indicate a longer questionnaire, it is offered — and you can say 'not now'.",
-          how: "Nothing is ever asked twice. The longer anxiety and stress questionnaires contain the short ones you already answered, so they only add the five or six questions that are genuinely new. If you skip an offered questionnaire it is recorded as recommended and outstanding, so your clinician knows it is missing rather than assuming you scored well.",
+          what: "18 short questions about how tinnitus affects your life, sleep, mood and stress. That is the whole required set. If your answers indicate a longer questionnaire, it is offered — and you can say 'not now'.",
+          how: "Five of them are the handicap questions your clinician tracks: sleep, concentration, anxiety, daily activities and mood. Nothing is ever asked twice — the longer anxiety and stress questionnaires contain the short ones you already answered, so they only add the five or six questions that are genuinely new. If you skip an offered questionnaire it is recorded as recommended and outstanding, so your clinician knows it is missing rather than assuming you scored well.",
           clinical:
-            "Core battery, 38 items: THI-25 (3 subscales, MCID 7), 4 VAS scales, GAD-2, PHQ-2, PSS-4 and one tinnitus-specific sleep item. Stepped escalation — GAD-2 ≥3 → GAD-7 (+5 items, not 7); PSS-4 ≥6 → PSS-10 (+6 items, not 10); sleep item ≥2 → PSQI (17 items; time in bed is derived from the bedtime and rise-time answers rather than asked a third time); PHQ-2 ≥3 flags for PHQ-9 by the clinician. Worst-case battery is 66 items rather than 73, with 38 required. Escalations are deferrable: a declined long form is written to derived.stepped_protocol.deferred and surfaces on the report as 'indicated but not administered', which is deliberately distinguishable from a negative screen. Short-form scores are never extrapolated onto long-form scales.",
+            "Core battery, 18 items: THI-5, 4 VAS scales, GAD-2, PHQ-2, PSS-4 and one tinnitus-specific sleep item. THI-5 administers items 7, 1, 22, 13 and 21 of the published THI — one per loading domain — scored 0/2/4 to a raw 0–20 and projected onto the published 0–100 scale, so grades, trends and the model feature vector stay on one number. Stepped escalation — GAD-2 ≥3 → GAD-7 (+5 items, not 7); PSS-4 ≥6 → PSS-10 (+6 items, not 10); sleep item ≥2 → PSQI (17 items; time in bed is derived from the bedtime and rise-time answers rather than asked a third time); PHQ-2 ≥3 flags for PHQ-9 by the clinician. Worst-case battery is 46 items, with 18 required. Escalations are deferrable: a declined long form is written to derived.stepped_protocol.deferred and surfaces on the report as 'indicated but not administered'. Short-form scores are never extrapolated onto long-form scales.",
           limit:
-            "The THI is the one instrument here that is never shortened. It is the score treatment is judged against, its 7-point MCID only holds for the full 25 items, and it is the strongest single feature in the predictive models — a trimmed version would cost more clinically than the two minutes it would save.",
+            "The 25-item psychometrics do not transfer to a 5-item subset, which is why it is reported as THI-5 rather than THI. One response step moves the projected score by 10 points, so the 7-point MCID no longer discriminates — `mcid_applies` is false on the result and every consumer reads that flag rather than assuming. Historical 25-item assessments are still scored the original way, so no past record was rescored and every existing trend line is unchanged. The catastrophic subscale has no short-form item and is reported as null, never zero.",
         },
       },
       {
@@ -175,7 +185,7 @@ const SECTIONS: Section[] = [
           what: "If you have finished an assessment, there is a 'Build my programme' button that generates one from it. If you have not, the assessment comes first — there is nothing to build a plan from.",
           how: "A plan is normally created the moment you finish an assessment, so this button is a recovery path rather than a routine step.",
           clinical:
-            "POST /api/therapy/generate, scored from the latest complete assessment. Clinicians reach the same screen through the caseload: opening a patient scopes the session to them and their patient screens — Overview, Assessment, Therapy, Diary, Results, Support — appear in the rail under their name.",
+            "POST /api/therapy/generate, scored from the latest complete assessment. Clinicians reach the same screen through the caseload: opening a patient scopes the session to them and their patient screens — Overview, Assessment, Therapy, Results, Support, Doctor consultation — appear in the rail under their name.",
         },
       },
       {
@@ -225,37 +235,73 @@ const SECTIONS: Section[] = [
     ],
   },
 
-  /* ============================================================== diary === */
+  /* ======================================================= consultation === */
   {
-    id: "diary",
+    id: "consultation",
     icon: IconCalendar,
-    title: "Daily diary",
-    route: "/diary",
+    title: "Doctor consultation",
+    route: "/consultation",
     audience: "both",
-    intro: "Thirty seconds a day. It is the only thing that shows whether treatment is working.",
+    intro:
+      "Everything about the human side of your care in one place: who is looking after you, when you next see them, what they wrote last time, and how to ask for an appointment.",
     entries: [
       {
-        label: "What to log",
+        label: "Your clinician and your next appointment",
         entry: {
-          what: "How loud it was, how much it bothered you, stress, sleep, and any triggers from the checklist.",
-          how: "Triggers are a fixed list rather than free text on purpose — consistent labels are what make the statistics valid across weeks.",
+          what: "The top of the screen names the clinician your record is assigned to and shows your next appointment with its date, type and whether it is in person, by telephone or by video.",
+          how: "An appointment marked 'Requested' is one you have asked for and your clinician has not confirmed yet. 'Scheduled' means it is in their calendar.",
+          clinical:
+            "GET /api/consultation, scoped through the same resolve_patient chokepoint as every other patient endpoint. It reads the Appointment and ClinicalNote rows the clinician console writes, so the patient's view of 'your next appointment' is derived once rather than by two clients independently.",
         },
       },
       {
-        label: "What actually affects you",
+        label: "Choosing a doctor",
         entry: {
-          what: "After a few weeks, the app compares your intensity on days you logged a trigger against days you did not, and reports which ones genuinely track with worse days.",
-          how: "This is your own data, not general advice. It beats any leaflet telling you to avoid caffeine.",
+          what: "Booking opens with every available doctor side by side: name, qualification, specialisation, years in practice, working days, consultation hours, how soon they are free and their next available times. You compare them and pick one.",
+          how: "Nobody is assigned a doctor automatically. The doctor you choose when you book becomes the clinician on your record if you do not already have one — and if you do, booking a one-off with somebody else does not transfer you off them.",
           clinical:
-            "Welch's t statistic and Cohen's d, requiring at least three exposed and three unexposed days before a trigger is reported at all. Reported as within-patient observational association, explicitly not causation.",
+            "GET /api/consultation/doctors returns every clinician with accepting_patients set, ordered by soonest availability rather than alphabetically — the question being asked is 'who can see me first?'. Each card carries a preview of the next four free times rather than the full grid; shipping every slot for every clinician would be tens of kilobytes to render four cards. POST /api/consultation/request takes clinician_id, and the care relationship is written only when Patient.clinician is empty.",
         },
       },
       {
-        label: "Automatic alerts",
+        label: "Booking a consultation",
         entry: {
-          what: "If your entries show a sustained rise, a collapse in sleep, or you stop logging altogether, your clinician is notified.",
+          what: "Once you have picked a doctor you see only their slots: working days, hours and slot length, with the times that are actually free. Pick a day, pick a free time, say what it is about, and book.",
+          how: "Only real slots are offered, and slots somebody else has taken are shown struck through rather than hidden — a day with two free times looks very different from a day with two times, and you should be able to tell which you are looking at. You can hold one appointment at a time; cancelling frees the slot for someone else immediately.",
           clinical:
-            "Escalation at +1.5 points over 7 days versus the preceding fortnight; sleep collapse below 5 h mean over a week; disengagement at 10 days without an entry. Alerts are deduplicated by kind so the same finding does not re-fire.",
+            "Availability is derived, not stored: GET /api/consultation/slots generates slots from the clinician's ClinicianProfile pattern (working_days, working_hours, slot_minutes) across the booking horizon and subtracts appointments in scheduled/requested/completed status. POST /api/consultation/request validates that the time is a genuine slot, is inside the horizon, is unheld, and that the patient has no other live booking. The race is settled by a partial unique constraint on (clinician, scheduled_for) excluding cancellations — the pre-check is only there to produce a better message than an integrity error.",
+        },
+      },
+      {
+        label: "Video consultations",
+        entry: {
+          what: "If you booked a video call, a Join meeting button appears on this screen and on your overview. It turns on ten minutes before the start and stays on until the appointment would have ended.",
+          how: "Nothing to install — it opens Google Meet in a new tab. Before the window opens the button says when it will; if your clinician has not issued a link yet it says that instead. Outside your appointment there is nothing to click, which is deliberate.",
+          clinical:
+            "The join window is resolved server-side and delivered as `can_join` on the appointment payload. Clients never compare the start time against their own clock: a machine whose clock has drifted would either hide the button during the consultation or open it early, and both present as an application fault rather than a clock fault. Clinicians set the link per appointment from the console, falling back to their profile's standing room; links are restricted to Meet, Zoom and Teams hosts over https, because this field is presented to a patient as 'join your consultation'.",
+        },
+      },
+      {
+        label: "Consultation notes and history",
+        entry: {
+          what: "The notes your clinician wrote after previous appointments, and a table of every past appointment with its type and outcome.",
+          how: "Notes are shown as written. If one was drafted with AI assistance it says so — every such note is reviewed and signed by the clinician before it is stored.",
+        },
+      },
+      {
+        label: "Follow-up and treatment recommendations",
+        entry: {
+          what: "What you are meant to do before the next appointment, and the reasoning behind your current therapy plan in the clinician's own terms.",
+          clinical:
+            "Follow-up items are assembled from unacknowledged red-flag alerts (urgent first), the prescription's review-after date, and whether an appointment exists at all. Treatment recommendations are the prescription's stored rationale — the same strings the clinician sees on the patient record.",
+        },
+      },
+      {
+        label: "Video consultation",
+        entry: {
+          what: "Appointments can be booked as video calls, and the screen shows when yours is one. Joining the call from inside EchoSense is not built yet.",
+          limit:
+            "The button is deliberately present and disabled rather than hidden, so the modality on your appointment and what the app can currently do are both visible. Until it is connected, your clinic sends the call link the way it does now.",
         },
       },
     ],
@@ -265,7 +311,7 @@ const SECTIONS: Section[] = [
   {
     id: "support",
     icon: IconChat,
-    title: "Support chat",
+    title: "Everyday Assistant Companion",
     route: "/support",
     audience: "both",
     intro:
@@ -279,9 +325,16 @@ const SECTIONS: Section[] = [
         },
       },
       {
+        label: "The layout",
+        entry: {
+          what: "The conversation runs the full width of the page. 'Things I can explain' sits underneath it as a row of cards — tap any one to ask it — and the crisis numbers are below that.",
+          how: "The context cards that used to sit in a column beside the conversation were costing every line of every reply about a third of its width. Replies now wrap at a proper reading measure instead of a narrow one, and the page is no taller than it was.",
+        },
+      },
+      {
         label: "Crisis numbers are always on the page",
         entry: {
-          what: "The panel at the bottom of the support column lists the crisis lines for your region, and each number is tappable — on a phone it dials.",
+          what: "The panel at the bottom of the screen lists the crisis lines for your region, and each number is tappable — on a phone it dials.",
           how: "They are shown at all times rather than hidden behind a link. You do not need to be in crisis to call one, and nobody should have to go looking for a phone number while distressed.",
         },
       },
@@ -293,28 +346,6 @@ const SECTIONS: Section[] = [
             "Crisis and red-flag routing is deterministic and runs before any language model is consulted, so an urgent disclosure always produces the same correct response and always raises a critical alert. It is never delegated to a model's judgement.",
           limit:
             "It does not diagnose, does not prescribe, and does not replace your audiologist. In an emergency, contact emergency services.",
-        },
-      },
-    ],
-  },
-
-  /* =========================================================== your ear === */
-  {
-    id: "learn",
-    icon: IconEar,
-    title: "Inside your ear",
-    route: "/learn",
-    audience: "both",
-    intro: "An interactive 3D model built from your own hearing test.",
-    entries: [
-      {
-        label: "What you are looking at",
-        entry: {
-          what: "Each small block along the cochlear spiral is a group of hair cells. Green means healthy, gold means some loss, red means significant loss — coloured from your own thresholds. The white marker is your tinnitus frequency.",
-          how: "Your percept lands inside your own damaged region. That correspondence is the mechanism, shown on your data — it is usually the moment people stop asking whether the tinnitus is imaginary.",
-          clinical:
-            "Hair cells are positioned by the Greenwood cochlear frequency-position function, f = 165.4·(10^2.1x − 0.88), so each sits at the place that genuinely responds to its frequency. A travelling wave animates along the basilar membrane.",
-          limit: "A schematic teaching aid built to scale relationships, not an anatomical or diagnostic image.",
         },
       },
     ],
@@ -333,10 +364,28 @@ const SECTIONS: Section[] = [
       {
         label: "The two layers",
         entry: {
-          what: "You land on a clinical summary: your overall hearing, how severe the tinnitus is, the key findings, things worth knowing, your risk indicators, and what happens next. Under it, 'View full clinical report' opens the complete technical report.",
+          what: "You land on a clinical summary: your overall hearing, how severe the tinnitus is, what that actually means, the key findings, your risk indicators, and what happens next — with a 3D model of your own cochlea beside the explanation. Under it, 'View Detailed Clinical Report' opens the complete technical report.",
           how: "The summary answers the questions people actually arrive with, in sentences rather than numbers. The full report has the audiogram, every instrument score, the psychoacoustic measurements, the model's reasoning and the coding — open it whenever you want the detail, or take it to your appointment.",
           clinical:
             "The detail section opens expanded for clinicians and collapsed for patients. 'Print / PDF' always expands it first, so a printed report is never silently missing the audiogram because the reader had it collapsed.",
+        },
+      },
+      {
+        label: "What this means",
+        entry: {
+          what: "A short explanation in ordinary sentences: what your hearing grade and severity grade actually amount to, why the two are connected, and what treatment is realistically aiming at.",
+          how: "Assembled from the same two verdicts shown in the cards above it, so it cannot drift from the numbers it is summarising, and every sentence is conditional on a measurement that actually exists. Nothing is asserted about a step you did not complete.",
+        },
+      },
+      {
+        label: "Your cochlea, beside the explanation",
+        entry: {
+          what: "A 3D model of your own inner ear sits next to the explanation. Each block along the spiral is a group of hair cells, coloured from your own hearing test — green healthy, gold some loss, red significant loss — with your tinnitus frequency marked.",
+          how: "Your percept lands inside your own damaged region. That correspondence is the mechanism, shown on your data, and it is usually the moment people stop asking whether the tinnitus is imaginary. Drag to rotate, scroll to zoom.",
+          clinical:
+            "Hair cells are positioned by the Greenwood cochlear frequency-position function, f = 165.4·(10^2.1x − 0.88), so each sits at the place that genuinely responds to its frequency. Thresholds come from the report's own audiometry block and the worse ear is shown by default — defaulting to the right ear would hide a unilateral loss half the time. This used to be a standalone page, which meant navigating away from your results to look at a picture of them; it is loaded lazily so the summary renders before Three.js arrives, and it is hidden in print because a WebGL canvas does not render to paper.",
+          limit:
+            "A schematic teaching aid built to scale relationships, not an anatomical or diagnostic image.",
         },
       },
       {
@@ -379,7 +428,7 @@ const SECTIONS: Section[] = [
         entry: {
           what: "Estimated risk of worsening over six months, likelihood that sound therapy helps you, and a projected handicap score.",
           limit:
-            "Estimates from models trained on a simulated cohort. They have not been prospectively validated. The model card publishes the held-out performance and says this at the top.",
+            "Estimates from models trained on a simulated cohort. They have not been prospectively validated. Held-out performance is published at GET /api/ml/model-card.",
         },
       },
     ],
@@ -392,14 +441,58 @@ const SECTIONS: Section[] = [
     title: "Caseload and triage",
     route: "/clinic",
     audience: "clinician",
-    intro: "The list is ranked by clinical priority, and the ranking is inspectable.",
+    intro:
+      "Your patients, ranked by clinical priority, with the ranking inspectable — plus your schedule and the patients who need attention today.",
     entries: [
+      {
+        label: "Whose patients you see",
+        entry: {
+          what: "Only yours: patients assigned to you, plus anyone you have an appointment with.",
+          clinical:
+            "Scoped through permissions.caseload_patients, which is deliberately narrower than visible_patients. The latter is the authorisation boundary — what you *may* act on, which includes unassigned registrations so somebody can pick them up — and answering both questions with one query put every unassigned patient in the system on every clinician's console. Alerts and cohort analytics use the same caseload scope, so the three agree.",
+        },
+      },
+      {
+        label: "Critical patients",
+        entry: {
+          what: "A block at the top of the console for anyone with an emergency-level finding, extreme severity or high modelled risk — with the reason, the last assessment date and a quick view.",
+          clinical:
+            "Three independent routes in, because they catch different failures: an emergency or urgent red flag; a catastrophic or severe THI grade; and a modelled worsening risk ≥50% or a deterioration past the MCID. A catastrophic score with no red flag is a distress emergency, a red flag with a mild score is a possible retrocochlear lesion, and a high modelled risk is neither — the third is the one that would otherwise be missed. Derived from the caseload row rather than fetched separately, so there is one definition of critical.",
+        },
+      },
+      {
+        label: "Their cochlea, in the case",
+        entry: {
+          what: "Quick view on any row opens that patient's own 3D cochlea beside their numbers, without leaving the console.",
+          how: "Hair cells are placed by the Greenwood function and coloured by that patient's thresholds, with their matched tinnitus frequency marked. The same component the patient sees inside their own report, scoped to one patient and sized for a case card.",
+          clinical:
+            "One case expands at a time. Each mounts a WebGL context and browsers silently discard the oldest past roughly a dozen, so an expand-all would present as cards going randomly blank rather than as a limit. Thresholds come from clinician/patients/<id>/overview, fetched on expand — loading twelve audiograms to render one would be most of a report per row.",
+        },
+      },
+      {
+        label: "Your consultation schedule",
+        entry: {
+          what: "Your specialization, working days, hours, slot length and how many slots are still free today — editable in place.",
+          how: "Editing the pattern immediately changes what patients can book. Slots are generated from it rather than stored, so there is nothing to regenerate.",
+          clinical:
+            "GET/PATCH /api/clinician/schedule. The profile row is created lazily on first PATCH; a clinician who has never opened it is still bookable on Mon–Fri 09:00–13:00 / 14:00–18:00 in 30-minute slots. A default meeting link set here is used by any video appointment with no link of its own.",
+        },
+      },
+      {
+        label: "Confirming bookings and issuing meeting links",
+        entry: {
+          what: "Patient-booked slots arrive as 'Requested'. Confirm turns them into 'Scheduled'. Add link attaches the Google Meet room the patient will join.",
+          how: "The link is edited next to the appointment it belongs to, because that is the moment you think about it — not on a settings screen.",
+          clinical:
+            "PATCH /api/clinician/appointments/<id> accepts meeting_link, status and notes. Links must be https on a Meet, Zoom or Teams host: the patient sees this as 'join your consultation', so an arbitrary URL there is either a mistake or a phishing vector.",
+        },
+      },
       {
         label: "How the triage score is built",
         entry: {
           what: "A weighted score, 0–100, with every contributing reason listed on the row.",
           clinical:
-            "Emergency red flag +55, urgent +40, early-review flag +18; unacknowledged alerts up to +12; predicted worsening risk up to +22; THI up to +14; a ≥7-point THI deterioration +12; rising diary trend +10; adherence below 40% +8; no diary in 14 days +6; never assessed +9. Safety dominates deliberately — an urgent flag outranks a maximal THI by nearly 3:1.",
+            "Emergency red flag +55, urgent +40, early-review flag +18; unacknowledged alerts up to +12; predicted worsening risk up to +22; THI up to +14; a ≥7-point THI deterioration +12; adherence below 40% +8; never assessed +9. Safety dominates deliberately — an urgent flag outranks a maximal THI by nearly 3:1. The scorer still computes the historical diary terms; with the diary withdrawn they contribute nothing to a current record and are not displayed.",
           limit:
             "It is a heuristic for ordering attention, not a severity index. The 'Why this order' panel exists so you can disagree with it.",
         },
@@ -407,9 +500,9 @@ const SECTIONS: Section[] = [
       {
         label: "Columns",
         entry: {
-          what: "THI and its change since baseline, TRI, modelled worsening risk, 28-day adherence, 14-day diary count and trend, open alerts, and time since last assessment.",
+          what: "THI and its change since baseline, TRI, modelled worsening risk, 28-day adherence, open alerts, and time since last assessment.",
           clinical:
-            "Δ THI is bolded when it crosses ±7 (the MCID). Diary trend is an OLS slope over the last 14 days expressed in points per week.",
+            "Δ THI is bolded when it crosses ±7 (the MCID). Adherence is measured minutes against prescribed minutes over 28 days; the 'Disengaged' filter is adherence below 40%.",
         },
       },
     ],
@@ -425,7 +518,7 @@ const SECTIONS: Section[] = [
       {
         label: "What is screened",
         entry: {
-          what: "Sudden sensorineural hearing loss; pulsatile tinnitus; unilateral tinnitus with ≥15 dB asymmetry; neurological and vestibular accompaniment; severe psychological distress and positive depression screen; hyperacusis with collapsed dynamic range; masking rebound; invalid test environment; sustained diary escalation.",
+          what: "Sudden sensorineural hearing loss; pulsatile tinnitus; unilateral tinnitus with ≥15 dB asymmetry; neurological and vestibular accompaniment; severe psychological distress and positive depression screen; hyperacusis with collapsed dynamic range; masking rebound; invalid test environment.",
           clinical:
             "Each returns urgency (routine / soon / urgent / emergency), the recommended action, the evidence that triggered it, and the referral pathway. Following AAO-HNSF and NICE NG155 referral guidance. Sudden SNHL is flagged as an emergency because the corticosteroid window closes sharply after about two weeks.",
         },
@@ -458,7 +551,7 @@ const SECTIONS: Section[] = [
       {
         label: "Model performance",
         entry: {
-          what: "Published in full on the model card.",
+          what: "Published in full at GET /api/ml/model-card.",
           clinical:
             "Worsening risk ROC AUC 0.93 (sens 0.96 / spec 0.79 / NPV 0.995 at a Youden-tuned threshold); therapy response 0.87; distress band 0.93 macro-OvR; pitch prediction 81% within half an octave. Binary targets are isotonic-calibrated so a stated probability is usable rather than merely a ranking. THI-at-6-months R² on the *change* is 0.57 — the 0.98 on the absolute level is inflated by baseline THI and is not the headline.",
           limit:
@@ -531,11 +624,11 @@ const SECTIONS: Section[] = [
         },
       },
       {
-        label: "Diary CSV",
+        label: "How exports are delivered",
         entry: {
-          what: "Patients export their own diary from the Diary screen or the overview; clinicians get the same file for whichever patient they have open.",
+          what: "Files download straight to your machine with a date-stamped name.",
           clinical:
-            "15 columns, one row per day, UTF-8 with a BOM so Excel reads the multilingual free-text notes correctly, booleans as 1/0, triggers pipe-delimited in a single field, and a filename carrying the MRN and the export date. Exports are fetched with the session token and saved as a blob — a plain link cannot carry an Authorization header, which is why they used to fail silently.",
+            "UTF-8 with a BOM so Excel reads multilingual free text correctly, booleans as 1/0, and an explicit charset in the content type. Exports are fetched with the session token and saved as a blob rather than opened as a link — browser navigation carries no Authorization header, which is why link-based exports failed silently.",
         },
       },
     ],
@@ -544,7 +637,21 @@ const SECTIONS: Section[] = [
 
 export default function Guide() {
   const [audience, setAudience] = useState<Audience>("patient");
+  const role = useSession((s) => s.session?.role);
+  const isClinician = role === "clinician" || role === "admin";
   const visible = SECTIONS.filter((s) => s.audience === "both" || s.audience === audience);
+
+  /**
+   * Whether to offer the "Open …" button for a section.
+   *
+   * The audience switch is a reading preference, not an authorisation check — a
+   * patient may read the clinician documentation, and should be able to. But the
+   * clinician sections describe screens a patient's router will not serve, so
+   * rendering the button for them would produce a link that lands on Not found.
+   * The prose stays; the door does not.
+   */
+  const canOpen = (section: Section): boolean =>
+    Boolean(section.route) && (section.audience !== "clinician" || isClinician);
 
   return (
     <div className="stack stack-6">
@@ -632,8 +739,8 @@ export default function Guide() {
                 ))}
               </div>
 
-              {section.route && (
-                <Link className="btn btn--sm" to={section.route}>
+              {canOpen(section) && (
+                <Link className="btn btn--sm" to={section.route!}>
                   Open {section.title.toLowerCase()}
                 </Link>
               )}

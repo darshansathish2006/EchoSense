@@ -10,7 +10,7 @@
  * and dark themes are handled without any JS.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { fmt } from "./ui";
 
 /* ------------------------------------------------------------------------- */
@@ -951,44 +951,12 @@ export function RiCurve({
 }
 
 /* ------------------------------------------------------------------------- */
-/* Sparkline + distribution + reliability                                     */
+/* Distribution + reliability                                                 */
 /* ------------------------------------------------------------------------- */
-export function Sparkline({
-  values,
-  width = 90,
-  height = 22,
-  color = "var(--data)",
-  invertGood = false,
-}: {
-  values: (number | null)[];
-  width?: number;
-  height?: number;
-  color?: string;
-  invertGood?: boolean;
-}) {
-  const clean = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (clean.length < 2) return <span className="dim mono" style={{ fontSize: "var(--fs-micro)" }}>—</span>;
-
-  const min = Math.min(...clean);
-  const max = Math.max(...clean);
-  const span = max - min || 1;
-  const points = clean.map((v, i) => {
-    const x = (i / (clean.length - 1)) * (width - 2) + 1;
-    const y = height - 2 - ((v - min) / span) * (height - 4);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-
-  const delta = clean[clean.length - 1] - clean[0];
-  const good = invertGood ? delta < 0 : delta > 0;
-  const strokeColor = Math.abs(delta) < span * 0.1 ? "var(--ink-4)" : good ? "var(--ok)" : "var(--crit)";
-
-  return (
-    <svg width={width} height={height} style={{ display: "inline-block", verticalAlign: "middle" }} aria-hidden="true">
-      <polyline points={points.join(" ")} fill="none" stroke={color === "auto" ? strokeColor : color} strokeWidth={1.4} strokeLinejoin="round" />
-      <circle cx={points[points.length - 1].split(",")[0]} cy={points[points.length - 1].split(",")[1]} r={1.8} fill={color === "auto" ? strokeColor : color} />
-    </svg>
-  );
-}
+/* `Sparkline` lived here until the overview stopped being an analytics screen.
+   It had exactly one caller — the trend rows on the patient dashboard — and
+   nothing else has ever wanted a 90x22 inline trend, so it went with them
+   rather than staying as an unreferenced export. */
 
 export function DistributionBars({
   data,
@@ -1140,17 +1108,6 @@ export function SpectrumBars({
   );
 }
 
-export function StatRow({ items }: { items: { label: string; value: ReactNode; tone?: string }[] }) {
-  return (
-    <div className="row" style={{ gap: "var(--s5)" }}>
-      {items.map((item) => (
-        <div key={item.label} className="stack stack-1">
-          <span className="label">{item.label}</span>
-          <span className="mono" style={{ fontSize: "var(--fs-body)", fontWeight: 600, color: item.tone ? `var(--${item.tone})` : undefined }}>
-            {item.value}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
+/* `StatRow` was also removed here. It had no callers before this change either —
+   `Readout` in components/ui.tsx does the same job and is what every screen
+   actually reached for. */

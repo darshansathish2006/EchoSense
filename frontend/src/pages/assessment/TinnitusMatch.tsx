@@ -31,6 +31,7 @@ import {
 } from "../../audio/procedures";
 import { RiCurve } from "../../components/charts";
 import { Chip, Fader, OptionGroup, Panel, Readout, StepRail, fmt } from "../../components/ui";
+import { IconPlay, IconStop } from "../../components/icons";
 
 export interface MatchResult {
   tinnitus_bandwidth: "tonal" | "narrowband" | "broadband";
@@ -348,7 +349,7 @@ export default function TinnitusMatch({
                           className="btn btn--block"
                           onClick={() => playProbe(option.hz, probeLevel)}
                         >
-                          ▶ Play
+                          <IconPlay size={15} />Play
                         </button>
                         <button
                           type="button"
@@ -396,7 +397,7 @@ export default function TinnitusMatch({
                         <span className="label">Tone {option.key}</span>
                         <Readout label="" value={fmt.hz(option.hz)} unit="Hz" size="md" tone="data" />
                         <button type="button" className="btn btn--block" onClick={() => playProbe(option.hz, probeLevel)}>
-                          ▶ Play
+                          <IconPlay size={15} />Play
                         </button>
                         <button
                           type="button"
@@ -439,7 +440,7 @@ export default function TinnitusMatch({
                         <span className="label">{i === 0 ? "One octave lower" : i === 1 ? "Bracketed match" : "One octave higher"}</span>
                         <Readout label="" value={fmt.hz(hz)} unit="Hz" size="sm" tone="data" />
                         <button type="button" className="btn btn--sm btn--block" onClick={() => playProbe(hz, probeLevel)}>
-                          ▶ Play
+                          <IconPlay size={15} />Play
                         </button>
                         <button type="button" className="btn btn--primary btn--sm btn--block" onClick={() => confirmOctave(hz)}>
                           This one
@@ -563,10 +564,10 @@ export default function TinnitusMatch({
 
                 <div className="row">
                   <button type="button" className="btn btn--primary" onClick={() => playProbe(pitchHz, loudnessDbHl, 2200)}>
-                    ▶ Play at this level
+                    <IconPlay size={15} />Play at this level
                   </button>
                   <button type="button" className="btn btn--ghost" onClick={stopSound}>
-                    ■ Stop
+                    <IconStop size={15} />Stop
                   </button>
                 </div>
 
@@ -651,7 +652,7 @@ export default function TinnitusMatch({
                       engine.playTone({ freq: 1000, dbHL: ldlProbe, ear: ldlEar, durationMs: 1200, rampMs: 40 });
                     }}
                   >
-                    ▶ Play 1 kHz
+                    <IconPlay size={15} />Play 1 kHz
                   </button>
                   <button
                     type="button"
@@ -735,10 +736,10 @@ export default function TinnitusMatch({
                         });
                       }}
                     >
-                      ▶ Start masker
+                      <IconPlay size={15} />Start masker
                     </button>
                     <button type="button" className="btn btn--ghost" onClick={stopSound}>
-                      ■ Stop
+                      <IconStop size={15} />Stop
                     </button>
                   </div>
                 </div>

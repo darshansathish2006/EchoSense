@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSession, type Theme } from "../state/session";
-import { IconMoon, IconSun } from "./icons";
+import { IconCheck, IconChevronRight, IconClose, IconMoon, IconSun } from "./icons";
 
 /* ------------------------------------------------------------------------- */
 /* Brand                                                                      */
@@ -433,7 +433,7 @@ export function StepRail({
           >
             <span className="steprail__n">
               {String(index + 1).padStart(2, "0")}
-              {state === "done" ? " ✓" : ""}
+              {state === "done" && <IconCheck size={11} />}
             </span>
             <span className="steprail__label">{step.label}</span>
           </button>
@@ -538,7 +538,7 @@ export function Modal({
         <div className="row row--between" style={{ marginBottom: "var(--s4)" }}>
           <h3 className="panel__title">{title}</h3>
           <button type="button" className="btn btn--sm btn--ghost" onClick={onClose} aria-label="Close">
-            ✕
+            <IconClose size={15} />
           </button>
         </div>
         {children}
@@ -626,9 +626,11 @@ export function Disclosure({
           textAlign: "left",
         }}
       >
-        <span className="mono dim" style={{ fontSize: "var(--fs-tiny)" }}>
-          {open ? "▾" : "▸"}
-        </span>
+        <IconChevronRight
+          size={13}
+          className="disclosure__chev"
+          style={{ color: "var(--ink-3)", transform: open ? "rotate(90deg)" : undefined }}
+        />
         <span className="label" style={{ display: "inline" }}>
           {summary}
         </span>

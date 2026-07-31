@@ -161,11 +161,12 @@ export const NAV_ICONS: Record<string, (p: IconProps) => ReactElement> = {
   "/": IconChart,
   "/assessment": IconClipboard,
   "/therapy": IconWave,
-  "/diary": IconCalendar,
   "/support": IconChat,
-  "/learn": IconEar,
+  // Not IconUser: a clinician scoped to a patient sees Caseload and Doctor
+  // consultation in the same rail, and two identical glyphs there is a misread
+  // waiting to happen. The calendar is what this screen is actually about.
+  "/consultation": IconCalendar,
   "/results": IconTrend,
   "/clinic": IconUser,
-  "/model": IconSpark,
   "/guide": IconHelp,
 };
