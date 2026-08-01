@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   IconArrowRight,
   IconCalendar,
@@ -28,84 +29,35 @@ import {
   IconWave,
 } from "./icons";
 
+/**
+ * A tour step, carrying keys rather than prose.
+ *
+ * Resolved inside the component so a language change re-renders the card in
+ * place — a patient who switches language mid-tour should see the step they are
+ * on, translated, not be dropped back to the first one.
+ */
 interface Step {
   icon: ReactNode;
-  title: string;
-  body: string;
-  go?: { to: string; label: string };
+  key: string;
+  go?: { to: string; labelKey: string };
 }
 
 const PATIENT_STEPS: Step[] = [
-  {
-    icon: <IconClipboard size={20} />,
-    title: "1. Do the assessment first",
-    body: "Three steps, about 10 minutes: a few questions about you, a hearing test, then questionnaires. Everything else is built from it.",
-    go: { to: "/assessment", label: "Open it" },
-  },
-  {
-    icon: <IconHeadphones size={20} />,
-    title: "You need headphones",
-    body: "Tones are played to each ear separately, so speakers will not work. Find the quietest room you can.",
-  },
-  {
-    icon: <IconWave size={20} />,
-    title: "2. Then your therapy plan",
-    body: "Sounds chosen from your own results. Press play, set the level so your tinnitus is still just audible, and listen.",
-    go: { to: "/therapy", label: "See it" },
-  },
-  {
-    icon: <IconChat size={20} />,
-    title: "3. Ask anything, any hour",
-    body: "The Everyday Assistant Companion knows your results and answers in six languages. It is there at 3am, which is usually when this is hardest.",
-    go: { to: "/support", label: "Try it" },
-  },
-  {
-    icon: <IconCalendar size={20} />,
-    title: "Your clinician, in one place",
-    body: "Who is looking after you, when you next see them, what they wrote last time, and a form to request an appointment.",
-    go: { to: "/consultation", label: "Open it" },
-  },
-  {
-    icon: <IconHelp size={20} />,
-    title: "Everything is explained",
-    body: "The full guide covers every screen, every number and every measurement, in plain language.",
-    go: { to: "/guide", label: "Open the guide" },
-  },
+  { icon: <IconClipboard size={20} />, key: "assessment", go: { to: "/assessment", labelKey: "tour.openIt" } },
+  { icon: <IconHeadphones size={20} />, key: "headphones" },
+  { icon: <IconWave size={20} />, key: "therapy", go: { to: "/therapy", labelKey: "tour.seeIt" } },
+  { icon: <IconChat size={20} />, key: "chat", go: { to: "/support", labelKey: "tour.tryIt" } },
+  { icon: <IconCalendar size={20} />, key: "clinician", go: { to: "/consultation", labelKey: "tour.openIt" } },
+  { icon: <IconHelp size={20} />, key: "guide", go: { to: "/guide", labelKey: "tour.openGuide" } },
 ];
 
 const CLINICIAN_STEPS: Step[] = [
-  {
-    icon: <IconUser size={20} />,
-    title: "The caseload is triage-ranked",
-    body: "Sorted by clinical priority, not alphabetically. The score is transparent and every row shows the reasons behind its position.",
-    go: { to: "/clinic", label: "Open caseload" },
-  },
-  {
-    icon: <IconShield size={20} />,
-    title: "Safety findings outrank scores",
-    body: "Nine rule-based red flags run before and independently of the models. An urgent flag is worth up to 40 points; a maximal THI is worth 14.",
-  },
-  {
-    icon: <IconTrend size={20} />,
-    title: "Every prediction is attributable",
-    body: "Open a patient for a per-patient Shapley decomposition — which of their values drove the risk, and by how much.",
-  },
-  {
-    icon: <IconEar size={20} />,
-    title: "The cochlea is inside the report",
-    body: "Quick view on any case, and the patient record, both render that patient's own hair cells with their matched tinnitus frequency marked. No separate screen to navigate to.",
-  },
-  {
-    icon: <IconSpark size={20} />,
-    title: "Every prediction carries its interval",
-    body: "Predicted values are shown with an 80% interval and the drivers behind them, on the patient's report. Held-out metrics remain published on /api/ml/model-card.",
-  },
-  {
-    icon: <IconHelp size={20} />,
-    title: "Full clinical documentation",
-    body: "Methods, cut-points, guideline basis and limitations for every measurement in the platform.",
-    go: { to: "/guide", label: "Open the guide" },
-  },
+  { icon: <IconUser size={20} />, key: "caseload", go: { to: "/clinic", labelKey: "tour.openCaseload" } },
+  { icon: <IconShield size={20} />, key: "safety" },
+  { icon: <IconTrend size={20} />, key: "attribution" },
+  { icon: <IconEar size={20} />, key: "cochlea" },
+  { icon: <IconSpark size={20} />, key: "interval" },
+  { icon: <IconHelp size={20} />, key: "docs", go: { to: "/guide", labelKey: "tour.openGuide" } },
 ];
 
 const storageKey = (role: string) => `echosense.tour.${role}`;
@@ -168,8 +120,11 @@ export function useTour(role: string): TourState {
 }
 
 export function Tour({ role, state }: { role: string; state: TourState }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const steps = role === "patient" ? PATIENT_STEPS : CLINICIAN_STEPS;
+  const isPatient = role === "patient";
+  const steps = isPatient ? PATIENT_STEPS : CLINICIAN_STEPS;
+  const group = isPatient ? "patient" : "clinician";
   const { open, step, welcomed, setStep, begin, finish } = state;
 
   if (!open) return null;
@@ -182,34 +137,32 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
           className="modal fade-in"
           role="dialog"
           aria-modal="true"
-          aria-label="Welcome"
+          aria-label={t("tour.welcome")}
           style={{ maxWidth: 500 }}
         >
           <div className="stack stack-4">
             <span className="iconbadge iconbadge--lg iconbadge--solid">
-              {role === "patient" ? <IconEar size={24} /> : <IconUser size={24} />}
+              {isPatient ? <IconEar size={24} /> : <IconUser size={24} />}
             </span>
             <div className="stack stack-2">
               <span className="tickrule" />
               <h2 style={{ fontSize: "var(--fs-h2)" }}>
-                {role === "patient" ? "Welcome to EchoSense" : "Welcome, clinician"}
+                {t(isPatient ? "tour.welcomePatientTitle" : "tour.welcomeClinicianTitle")}
               </h2>
               <p className="lead" style={{ fontSize: "var(--fs-small)" }}>
-                {role === "patient"
-                  ? "A quick tour of what is here and the order to do it in. Takes about twenty seconds."
-                  : "A quick tour of the console: how the caseload is ranked, where the explanations are, and what the models can and cannot do."}
+                {t(isPatient ? "tour.welcomePatientBody" : "tour.welcomeClinicianBody")}
               </p>
             </div>
             <div className="row">
               <button type="button" className="btn btn--primary" onClick={begin}>
-                Show me around
+                {t("tour.showMeAround")}
                 <IconArrowRight size={16} />
               </button>
               <Link className="btn" to="/guide" onClick={finish}>
-                Read the full guide
+                {t("tour.readFullGuide")}
               </Link>
               <button type="button" className="btn btn--ghost" onClick={finish}>
-                Skip
+                {t("common.skip")}
               </button>
             </div>
           </div>
@@ -223,17 +176,17 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
   const isLast = step >= steps.length - 1;
 
   return (
-    <aside className="tour no-print" role="dialog" aria-label="Getting started">
+    <aside className="tour no-print" role="dialog" aria-label={t("tour.gettingStarted")}>
       <div className="stack stack-3">
         <div className="row row--between row--top row--nowrap">
           <div className="row row--tight row--nowrap" style={{ minWidth: 0 }}>
             <span className="iconbadge">{current.icon}</span>
             <div style={{ minWidth: 0 }}>
               <strong style={{ fontSize: "var(--fs-small)", display: "block", lineHeight: 1.25 }}>
-                {current.title}
+                {t(`tour.${group}.${current.key}Title`)}
               </strong>
               <span className="meta">
-                Step {step + 1} of {steps.length}
+                {t("common.step", { current: step + 1, total: steps.length })}
               </span>
             </div>
           </div>
@@ -241,13 +194,15 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
             type="button"
             className="btn btn--sm btn--ghost btn--icon"
             onClick={finish}
-            aria-label="Close guide"
+            aria-label={t("tour.closeGuide")}
           >
             <IconClose size={15} />
           </button>
         </div>
 
-        <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.5 }}>{current.body}</p>
+        <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.5 }}>
+          {t(`tour.${group}.${current.key}Body`)}
+        </p>
 
         <div className="row row--between">
           <div className="tour__dots" aria-hidden="true">
@@ -258,7 +213,7 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
           <div className="row row--tight">
             {step > 0 && (
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => setStep(step - 1)}>
-                Back
+                {t("common.back")}
               </button>
             )}
             {current.go && (
@@ -271,7 +226,7 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
                   else setStep(step + 1);
                 }}
               >
-                {current.go.label}
+                {t(current.go.labelKey)}
               </button>
             )}
             <button
@@ -279,7 +234,7 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
               className="btn btn--sm btn--primary"
               onClick={() => (isLast ? finish() : setStep(step + 1))}
             >
-              {isLast ? "Done" : "Next"}
+              {t(isLast ? "common.done" : "common.next")}
             </button>
           </div>
         </div>
@@ -290,13 +245,14 @@ export function Tour({ role, state }: { role: string; state: TourState }) {
 
 /** Header button that brings the guide back. */
 export function TourButton({ onClick }: { onClick(): void }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className="btn btn--sm btn--ghost btn--icon"
       onClick={onClick}
-      title="Show the getting-started tour"
-      aria-label="Show the getting-started tour"
+      title={t("tour.showTour")}
+      aria-label={t("tour.showTour")}
     >
       <IconHelp size={18} />
     </button>

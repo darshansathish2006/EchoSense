@@ -18,6 +18,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import {
@@ -36,7 +37,8 @@ import {
   AppointmentCard,
   APPOINTMENT_STATUS_TONE as STATUS_TONE,
   JoinButton,
-  MODALITY_LABEL,
+  appointmentStatusLabel,
+  modalityLabel,
 } from "../components/Appointment";
 import DoctorPicker from "../components/DoctorPicker";
 import {
@@ -53,6 +55,7 @@ import {
 } from "../components/icons";
 
 export default function Consultation() {
+  const { t } = useTranslation();
   const toast = useSession((s) => s.toast);
   const data = useAsync(() => api.consultation.get(), []);
   const [cancelling, setCancelling] = useState(false);
@@ -61,16 +64,16 @@ export default function Consultation() {
     setCancelling(true);
     try {
       await api.consultation.cancel(appointmentId);
-      toast("Appointment cancelled. The slot is free for someone else.", "info");
+      toast(t("consultation.cancelled"), "info");
       await data.reload();
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not cancel that appointment.", "crit");
+      toast(error instanceof ApiError ? error.message : t("consultation.cancelFailed"), "crit");
     } finally {
       setCancelling(false);
     }
   }
 
-  if (data.loading) return <Loading label="Loading your care record" rows={4} />;
+  if (data.loading) return <Loading label={t("consultation.loading")} rows={4} />;
   if (data.error) return <ErrorState error={data.error} retry={data.reload} />;
   if (!data.data) return null;
 
@@ -83,17 +86,17 @@ export default function Consultation() {
       {/* -- page head ------------------------------------------------------ */}
       <header className="pagehead">
         <div className="pagehead__title">
-          <span className="label label--signal">Your care</span>
-          <h1 style={{ fontSize: "clamp(1.9rem, 4.5vw, 2.9rem)" }}>Doctor consultation</h1>
+          <span className="label label--signal">{t("consultation.label")}</span>
+          <h1 style={{ fontSize: "clamp(1.9rem, 4.5vw, 2.9rem)" }}>{t("consultation.title")}</h1>
           <p className="meta">
             {clinician.assigned
-              ? `Under the care of ${clinician.name}`
-              : "Choose a doctor below to book your first consultation"}
+              ? t("consultation.underCareOf", { name: clinician.name })
+              : t("consultation.chooseDoctor")}
           </p>
         </div>
         <Link className="btn btn--sm" to="/results">
           <IconFile size={15} />
-          My report
+          {t("consultation.myReport")}
         </Link>
       </header>
 
@@ -105,14 +108,14 @@ export default function Consultation() {
               <IconUser size={22} />
             </span>
             <div className="stack stack-1" style={{ minWidth: 0, flex: 1 }}>
-              <span className="label">Your clinician</span>
+              <span className="label">{t("consultation.yourClinician")}</span>
               <strong style={{ fontSize: "var(--fs-body)", lineHeight: 1.2 }}>
-                {clinician.name ?? "Not yet assigned"}
+                {clinician.name ?? t("consultation.notAssigned")}
               </strong>
               <span className="meta">
                 {clinician.assigned
-                  ? clinician.specialization ?? "Audiology"
-                  : "Book a consultation below and the doctor you choose becomes your clinician."}
+                  ? clinician.specialization ?? t("consultation.defaultSpecialisation")
+                  : t("consultation.assignOnBooking")}
               </span>
               {clinician.qualifications && <span className="meta dim">{clinician.qualifications}</span>}
             </div>
@@ -123,29 +126,31 @@ export default function Consultation() {
               <hr className="rule rule--tight" />
               <dl className="factlist">
                 <div>
-                  <dt>Working days</dt>
+                  <dt>{t("consultation.workingDays")}</dt>
                   <dd>{clinician.working_days_label ?? "—"}</dd>
                 </div>
                 <div>
-                  <dt>Consultation hours</dt>
+                  <dt>{t("consultation.consultationHours")}</dt>
                   <dd>
                     {(clinician.working_hours ?? []).map((w) => `${w.start}–${w.end}`).join(" · ") || "—"}
-                    <span className="factlist__note">{clinician.slot_minutes} minutes per consultation</span>
+                    <span className="factlist__note">
+                      {t("consultation.minutesPerConsultation", { count: clinician.slot_minutes ?? 0 })}
+                    </span>
                   </dd>
                 </div>
                 <div>
-                  <dt>Free today</dt>
+                  <dt>{t("consultation.freeToday")}</dt>
                   <dd>
                     {clinician.works_today ? (
                       <>
                         {clinician.slots_remaining_today ?? 0}
                         <span className="factlist__unit">
                           {" "}
-                          of {clinician.slots_today_total ?? 0} slots
+                          {t("consultation.slotsOf", { total: clinician.slots_today_total ?? 0 })}
                         </span>
                       </>
                     ) : (
-                      "Not working today"
+                      t("consultation.notWorkingToday")
                     )}
                   </dd>
                 </div>
@@ -155,17 +160,18 @@ export default function Consultation() {
                 {clinician.email && (
                   <a className="btn btn--sm" href={`mailto:${clinician.email}`}>
                     <IconPhone size={14} />
-                    Email {clinician.name?.split(" ").slice(-1)[0]}
+                    {t("consultation.emailClinician", {
+                      name: clinician.name?.split(" ").slice(-1)[0] ?? "",
+                    })}
                   </a>
                 )}
                 <Link className="btn btn--sm btn--ghost" to="/support">
                   <IconChat size={14} />
-                  Ask the assistant
+                  {t("consultation.askAssistant")}
                 </Link>
               </div>
               <p className="meta dim" style={{ marginTop: "var(--s2)", fontSize: "var(--fs-micro)" }}>
-                Email is not monitored out of hours. If something is urgent, use the crisis lines on the
-                Support screen.
+                {t("consultation.emailNote")}
               </p>
             </>
           )}
@@ -183,64 +189,77 @@ export default function Consultation() {
                 onClick={() => void cancel(next.id)}
                 disabled={cancelling}
               >
-                {cancelling ? "Cancelling…" : "Cancel"}
+                {cancelling ? t("consultation.cancelling") : t("common.cancel")}
               </button>
             }
           />
         ) : (
           <Panel tight tone="sunken">
             <div className="row row--between row--nowrap" style={{ marginBottom: "var(--s3)" }}>
-              <span className="label">Next appointment</span>
+              <span className="label">{t("appointment.next")}</span>
             </div>
-            <p className="meta">
-              Nothing booked. Choose a doctor below and pick a time that suits you.
-            </p>
+            <p className="meta">{t("consultation.nothingBooked")}</p>
           </Panel>
         )}
       </div>
 
       {/* -- quick summary of where treatment stands ------------------------- */}
-      <Panel title="Clinical summary" bracketed>
+      <Panel title={t("consultation.summary.title")} bracketed>
         <div className="grid grid-4">
           <Readout
-            label="Tinnitus handicap"
+            label={t("consultation.summary.handicap")}
             value={summary.thi_score ?? "—"}
             unit={summary.thi_score !== null ? "/100" : undefined}
-            note={summary.thi_grade ?? "Not assessed"}
+            note={summary.thi_grade ?? t("consultation.summary.notAssessed")}
             size="md"
           />
           <Readout
-            label="Hearing"
+            label={t("consultation.summary.hearing")}
             value={summary.hearing_grade ?? "—"}
-            note={summary.laterality ? `${fmt.titleCase(summary.laterality)} tinnitus` : "Not graded"}
-            size="md"
-          />
-          <Readout
-            label="Therapy plan"
-            value={summary.plan_active ? "Active" : "None"}
             note={
-              summary.plan_active
-                ? `${summary.plan_blocks} sounds · ${summary.daily_minutes_target} min/day`
-                : "Complete an assessment"
+              summary.laterality
+                ? t("consultation.summary.lateralityTinnitus", {
+                    side: t(`consultation.laterality.${summary.laterality}`, {
+                      defaultValue: fmt.titleCase(summary.laterality),
+                    }),
+                  })
+                : t("common.notGraded")
             }
             size="md"
           />
           <Readout
-            label="Last assessed"
+            label={t("consultation.summary.plan")}
+            value={t(summary.plan_active ? "consultation.summary.planActive" : "consultation.summary.planNone")}
+            note={
+              summary.plan_active
+                ? t("consultation.summary.planDetail", {
+                    sounds: t("units.sounds", { count: summary.plan_blocks }),
+                    minutes: t("units.minutesPerDay", { count: summary.daily_minutes_target ?? 0 }),
+                  })
+                : t("consultation.summary.completeAssessment")
+            }
+            size="md"
+          />
+          <Readout
+            label={t("consultation.summary.lastAssessed")}
             value={summary.assessment_date ? fmt.date(summary.assessment_date) : "—"}
-            note={summary.assessment_date ? fmt.ago(summary.assessment_date) : "No assessment on file"}
+            note={
+              summary.assessment_date
+                ? fmt.ago(summary.assessment_date)
+                : t("consultation.summary.noAssessment")
+            }
             size="md"
           />
         </div>
         <hr className="rule rule--tight" />
         <div className="row row--tight no-print">
           <Link className="btn btn--sm btn--ghost" to="/results">
-            Full report
+            {t("consultation.summary.fullReport")}
             <IconArrowRight size={14} />
           </Link>
           <Link className="btn btn--sm btn--ghost" to="/assessment">
             <IconClipboard size={14} />
-            New assessment
+            {t("consultation.summary.newAssessment")}
           </Link>
         </div>
       </Panel>
@@ -248,7 +267,7 @@ export default function Consultation() {
       <div className="grid grid-sidebar" style={{ ["--aside" as string]: "340px" }}>
         <div className="stack stack-5">
           {/* -- treatment recommendations --------------------------------- */}
-          <Panel title="Treatment recommendations" bracketed>
+          <Panel title={t("consultation.recommendations.title")} bracketed>
             {consultation.treatment_recommendations.length > 0 ? (
               <ul className="stack stack-3" style={{ listStyle: "none", padding: 0, margin: 0 }}>
                 {consultation.treatment_recommendations.map((line, i) => (
@@ -263,31 +282,36 @@ export default function Consultation() {
               </ul>
             ) : (
               <p className="meta">
-                Your therapy plan has not been written yet. It is generated from your assessment
-                measurements — <Link to="/assessment">start an assessment</Link> and the reasoning appears
-                here.
+                <Trans
+                  i18nKey="consultation.recommendations.empty"
+                  components={[<Link key="0" to="/assessment" />]}
+                />
               </p>
             )}
           </Panel>
 
           {/* -- consultation notes ---------------------------------------- */}
-          <Panel title="Consultation notes" bracketed aside={<Chip tone="ghost">{notes.length}</Chip>}>
+          <Panel
+            title={t("consultation.notes.title")}
+            bracketed
+            aside={<Chip tone="ghost">{notes.length}</Chip>}
+          >
             {notes.length === 0 ? (
-              <p className="meta">
-                Nothing written yet. Notes your clinician records after an appointment appear here.
-              </p>
+              <p className="meta">{t("consultation.notes.empty")}</p>
             ) : (
               <div className="stack stack-3">
                 {notes.map((note) => (
                   <article key={note.id} className="notecard">
                     <div className="row row--between row--nowrap notecard__head">
-                      <span className="notecard__author">{note.clinician_name ?? "Clinical team"}</span>
+                      <span className="notecard__author">
+                        {note.clinician_name ?? t("consultation.notes.clinicalTeam")}
+                      </span>
                       <span className="meta nowrap">{fmt.date(note.created_at)}</span>
                     </div>
                     <p className="notecard__body">{note.body}</p>
                     {note.ai_draft && (
                       <span className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
-                        Drafted with assistance, reviewed and signed by your clinician.
+                        {t("consultation.notes.aiDraft")}
                       </span>
                     )}
                   </article>
@@ -298,37 +322,39 @@ export default function Consultation() {
 
           {/* -- history --------------------------------------------------- */}
           <Panel
-            title="Consultation history"
+            title={t("consultation.history.title")}
             bracketed
             aside={<Chip tone="ghost">{history.length}</Chip>}
           >
             {history.length === 0 ? (
               <EmptyState
-                title="No past appointments"
-                body="Once you have been seen, every appointment stays listed here with its type and outcome."
+                title={t("consultation.history.emptyTitle")}
+                body={t("consultation.history.emptyBody")}
               />
             ) : (
               <div className="scroll-x">
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Date</th>
-                      <th>Type</th>
-                      <th>How</th>
-                      <th>Status</th>
+                      <th>{t("consultation.history.date")}</th>
+                      <th>{t("consultation.history.type")}</th>
+                      <th>{t("consultation.history.how")}</th>
+                      <th>{t("consultation.history.status")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {history.map((appointment) => (
                       <tr key={appointment.id}>
                         <td className="mono nowrap">{fmt.date(appointment.scheduled_for)}</td>
-                        <td>{fmt.titleCase(appointment.kind)}</td>
-                        <td className="meta">
-                          {MODALITY_LABEL[appointment.modality] ?? fmt.titleCase(appointment.modality)}
+                        <td>
+                          {t(`consultation.kind.${appointment.kind}`, {
+                            defaultValue: fmt.titleCase(appointment.kind),
+                          })}
                         </td>
+                        <td className="meta">{modalityLabel(t, appointment.modality)}</td>
                         <td>
                           <Chip tone={STATUS_TONE[appointment.status] ?? "ghost"}>
-                            {fmt.titleCase(appointment.status)}
+                            {appointmentStatusLabel(t, appointment.status)}
                           </Chip>
                         </td>
                       </tr>
@@ -341,19 +367,16 @@ export default function Consultation() {
         </div>
 
         {/* -- aside: booking, follow-up ------------------------------------ */}
-        <aside className="stack stack-4" aria-label="Appointments and follow-up">
-          <Panel title="Book a consultation" bracketed>
+        <aside className="stack stack-4" aria-label={t("consultation.booking.title")}>
+          <Panel title={t("consultation.booking.title")} bracketed>
             {next ? (
-              <p className="meta">
-                You already have an upcoming appointment. Cancel it first if you need a different time —
-                that also frees the slot for somebody else.
-              </p>
+              <p className="meta">{t("consultation.booking.alreadyBooked")}</p>
             ) : (
               <DoctorPicker
                 kinds={consultation.options.kinds}
                 modalities={consultation.options.modalities}
                 onBooked={() => {
-                  toast("Appointment confirmed. Your doctor will approve the time.", "ok");
+                  toast(t("consultation.booked"), "ok");
                   void data.reload();
                 }}
                 onError={(message) => toast(message, "crit")}
@@ -361,9 +384,9 @@ export default function Consultation() {
             )}
           </Panel>
 
-          <Panel title="Follow-up" tight headPlain>
+          <Panel title={t("consultation.followUp.title")} tight headPlain>
             {recommendations.length === 0 ? (
-              <p className="meta">Nothing outstanding.</p>
+              <p className="meta">{t("consultation.followUp.empty")}</p>
             ) : (
               <div className="stack stack-3">
                 {recommendations.map((item, i) => (
@@ -388,13 +411,11 @@ export default function Consultation() {
                 <IconWave size={16} />
               </span>
               <div className="stack stack-1" style={{ minWidth: 0 }}>
-                <span className="label">Video consultations</span>
+                <span className="label">{t("consultation.video.title")}</span>
                 <p className="meta">
                   {next?.is_online
-                    ? next.has_meeting_link
-                      ? "Your next appointment is a video call. The Join button above turns on ten minutes before the start."
-                      : "Your next appointment is a video call. Your clinician has not issued the link yet — it appears here automatically."
-                    : "Book a video call and the meeting link appears on this screen and on your overview when it is time."}
+                    ? t(next.has_meeting_link ? "consultation.video.linked" : "consultation.video.pending")
+                    : t("consultation.video.none")}
                 </p>
               </div>
             </div>
@@ -404,23 +425,24 @@ export default function Consultation() {
               </div>
             )}
             <p className="meta dim" style={{ marginTop: "var(--s2)", fontSize: "var(--fs-micro)" }}>
-              Nothing to install — the call opens in your browser. Use headphones if you have them.
+              {t("consultation.video.note")}
             </p>
           </Panel>
 
           <Panel tight>
             <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s2)" }}>
               <IconTarget size={15} style={{ color: "var(--signal-ink)", flex: "none" }} />
-              <span className="label">Before your appointment</span>
+              <span className="label">{t("consultation.before.title")}</span>
             </div>
-            <Disclosure summary="What to bring">
+            <Disclosure summary={t("consultation.before.whatToBring")}>
               <ul className="stack stack-2" style={{ margin: 0, paddingLeft: "var(--s5)" }}>
-                <li className="meta">Your current medications, including anything bought over the counter.</li>
-                <li className="meta">The headphones you use for therapy — fit changes the levels.</li>
+                <li className="meta">{t("consultation.before.item1")}</li>
+                <li className="meta">{t("consultation.before.item2")}</li>
                 <li className="meta">
-                  A recent assessment. If yours is older than three months,{" "}
-                  <Link to="/assessment">run a new one</Link> first so the conversation is about current
-                  numbers.
+                  <Trans
+                    i18nKey="consultation.before.item3"
+                    components={[<Link key="0" to="/assessment" />]}
+                  />
                 </li>
               </ul>
             </Disclosure>

@@ -23,8 +23,50 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Chip, Kbd, Loading, Meter, Panel, Readout, useHotkey } from "../../components/ui";
 import { IconCheck, IconInfo } from "../../components/icons";
+
+/* ------------------------------------------------------------------------- */
+/* Translating the item bank                                                  */
+/* ------------------------------------------------------------------------- */
+/**
+ * Item banks arrive from `/api/assessments/instruments` in English, because the
+ * server is the single source of truth for *which* items exist and how they are
+ * scored — that is what stops the questionnaire on screen and the algorithm
+ * that scores it from drifting apart.
+ *
+ * Translation is therefore layered on top by **item id**, never by matching the
+ * English text. `thi7` is the seventh THI item in every language; its wording is
+ * looked up under `instruments.items.thi7`. Three consequences follow, all of
+ * them intended:
+ *
+ *  - The scoring contract is untouched. The client still posts `{"thi7": 4}`.
+ *  - An item the server adds before this client has been translated falls back
+ *    to the English the API sent, rather than rendering a raw key at a patient.
+ *  - The translations are *clinical adaptations, not literal translations*. The
+ *    GAD-7 stem "Feeling nervous, anxious or on edge" is rendered with the
+ *    idiom a Tamil or Hindi speaker would actually use for that symptom, since a
+ *    word-by-word rendering changes what is being screened for.
+ */
+function itemText(t: TFunction, item: Item): string {
+  return t(`instruments.items.${item.id}`, { defaultValue: item.prompt ?? item.text });
+}
+
+function optionLabel(t: TFunction, label: string): string {
+  return t(`instruments.options.${label}`, { defaultValue: label });
+}
+
+function instrumentName(t: TFunction, key: string, spec?: InstrumentSpec | null): string {
+  return t(`instruments.names.${key}`, { defaultValue: spec?.name ?? key });
+}
+
+/** VAS anchors ("Silent" … "Extremely loud") are keyed by their English text. */
+function anchorLabel(t: TFunction, label: string | undefined, fallback: string): string {
+  if (!label) return fallback;
+  return t(`instruments.vasAnchors.${label}`, { defaultValue: label });
+}
 
 interface Option {
   label: string;
@@ -75,35 +117,15 @@ export interface QuestionnaireResult {
 /** The battery every patient completes. */
 const CORE: string[] = ["vas", "thi", "sleep_screen", "gad2", "phq2", "pss4"];
 
-/** screener -> the long form it unlocks, and why it is worth the extra minutes. */
-const ESCALATION: Record<string, { to: string; label: string; why: string }> = {
-  gad2: {
-    to: "gad7",
-    label: "anxiety",
-    why: "Your two anxiety answers were above the level where the full questionnaire is recommended. It grades how severe this is, which decides whether psychological support is offered alongside sound therapy.",
-  },
-  pss4: {
-    to: "pss10",
-    label: "stress",
-    why: "Your stress answers were above the recommended threshold. Stress is one of the strongest amplifiers of tinnitus annoyance, and grading it properly changes how much of your programme is relaxation work.",
-  },
-  sleep_screen: {
-    to: "psqi",
-    label: "sleep",
-    why: "Tinnitus is disrupting your sleep at least once or twice a week. Sleep is usually the highest-yield thing to fix in tinnitus care, and this is the questionnaire that identifies which part of it to target.",
-  },
-};
-
-const INTRO: Record<string, string> = {
-  vas: "Four quick sliders about how your tinnitus is right now.",
-  thi: "Five questions about how tinnitus affects your sleep, concentration, mood, anxiety and daily life. This is the score your clinician tracks over time — it is the one that responds to treatment.",
-  sleep_screen: "One question about sleep.",
-  gad2: "Two questions about how you have felt over the last two weeks.",
-  phq2: "Two more, over the same two weeks.",
-  pss4: "Four questions about the last month.",
-  gad7: "Five more questions to grade this properly. Your first two answers already count towards the score.",
-  pss10: "Six more questions to grade this properly. Your earlier four answers already count towards the score.",
-  psqi: "A fuller look at your sleep over the last month.",
+/**
+ * screener -> the long form it unlocks, and the key naming why it is worth the
+ * extra minutes. The reason text is translated at render time under
+ * `questionnaires.escalation.*`.
+ */
+const ESCALATION: Record<string, { to: string; key: string }> = {
+  gad2: { to: "gad7", key: "anxiety" },
+  pss4: { to: "pss10", key: "stress" },
+  sleep_screen: { to: "psqi", key: "sleep" },
 };
 
 const PSQI_FREE_FIELDS = new Set([
@@ -131,6 +153,7 @@ export default function Questionnaires({
   onComplete(result: QuestionnaireResult): void;
   initial?: Partial<QuestionnaireResult>;
 }) {
+  const { t } = useTranslation();
   const [answers, setAnswers] = useState<Record<string, Record<string, number | string>>>(() => ({
     thi: { ...(initial?.thi_items ?? {}) },
     vas: { ...(initial?.vas ?? {}) },
@@ -197,7 +220,7 @@ export default function Questionnaires({
 
   /* -- which long forms this patient's screeners indicate ------------------- */
   const offers = useMemo(() => {
-    const list: { screener: string; to: string; label: string; why: string; score: number; cutoff: number }[] = [];
+    const list: { screener: string; to: string; key: string; score: number; cutoff: number }[] = [];
     for (const [screener, rule] of Object.entries(ESCALATION)) {
       const spec = instruments?.[screener];
       if (!spec) continue;
@@ -281,7 +304,7 @@ export default function Questionnaires({
   useHotkey("arrowright", () => setIndex((i) => Math.min(items.length - 1, i + 1)));
   useHotkey("arrowleft", () => setIndex((i) => Math.max(0, i - 1)));
 
-  if (!instruments) return <Loading label="Loading questionnaires" />;
+  if (!instruments) return <Loading label={t("questionnaires.loading")} />;
 
   const progress = sequence.map((key) => {
     const total = itemsFor(key).length;
@@ -334,11 +357,18 @@ export default function Questionnaires({
       <Panel tight>
         <div className="row row--between" style={{ marginBottom: "var(--s2)" }}>
           <span className="label">
-            Question {Math.min(totalAnswered + 1, totalItems)} of {totalItems}
+            {t("questionnaires.questionOf", {
+              current: Math.min(totalAnswered + 1, totalItems),
+              total: totalItems,
+            })}
           </span>
           <span className="meta">
-            about {Math.max(1, Math.ceil((totalItems - totalAnswered) / 22))} min left
-            {optionalRemaining > 0 ? ` · ${optionalRemaining} optional` : ""}
+            {t("questionnaires.minutesLeft", {
+              minutes: Math.max(1, Math.ceil((totalItems - totalAnswered) / 22)),
+            })}
+            {optionalRemaining > 0
+              ? t("questionnaires.optionalCount", { count: optionalRemaining })
+              : ""}
           </span>
         </div>
         <Meter value={totalAnswered} max={totalItems || 1} tone="data" tall />
@@ -346,13 +376,15 @@ export default function Questionnaires({
 
       {/* -- optional long forms, offered rather than imposed ----------------- */}
       {coreDone && pendingOffers.length > 0 && (
-        <Panel tone="info" title="Recommended for you, but your choice" bracketed>
+        <Panel tone="info" title={t("questionnaires.offerTitle")} bracketed>
           <div className="stack stack-4">
-            <p style={{ fontSize: "var(--fs-small)", maxWidth: "68ch" }}>
-              You have finished everything that is required. Based on your answers, {pendingOffers.length}{" "}
-              {pendingOffers.length === 1 ? "further questionnaire is" : "further questionnaires are"} indicated.
-              You can answer {pendingOffers.length === 1 ? "it" : "them"} now, or skip and your clinician will see
-              {pendingOffers.length === 1 ? " it" : " them"} flagged as outstanding.
+            {/* One key with a plural form rather than five inline ternaries.
+                English needs two forms here; other languages need different
+                ones, and the singular/plural agreement of "questionnaire",
+                "is/are" and "it/them" cannot be assembled from fragments
+                without hard-coding English grammar into the component. */}
+            <p style={{ fontSize: "var(--fs-small)", maxWidth: "68em" }}>
+              {t("questionnaires.offerLead", { count: pendingOffers.length })}
             </p>
 
             <div className="grid grid-auto" style={{ ["--min" as string]: "290px" }}>
@@ -363,19 +395,22 @@ export default function Questionnaires({
                     <div className="stack stack-3">
                       <div className="row row--between row--top">
                         <div className="stack stack-1" style={{ minWidth: 0 }}>
-                          <span className="label label--signal">{offer.label}</span>
+                          <span className="label label--signal">
+                            {t(`questionnaires.escalation.${offer.key}`)}
+                          </span>
                           <strong style={{ fontSize: "var(--fs-small)" }}>
-                            {instruments[offer.to]?.name ?? offer.to}
+                            {instrumentName(t, offer.to, instruments[offer.to])}
                           </strong>
                         </div>
-                        <Chip tone="ghost">
-                          {count} {count === 1 ? "question" : "questions"}
-                        </Chip>
+                        <Chip tone="ghost">{t("units.questions", { count })}</Chip>
                       </div>
-                      <p className="meta">{offer.why}</p>
+                      <p className="meta">{t(`questionnaires.escalation.${offer.key}Why`)}</p>
                       <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
-                        Your {instruments[offer.screener]?.abbrev ?? offer.screener} score was {offer.score},
-                        and the threshold for this is {offer.cutoff}.
+                        {t("questionnaires.offerScore", {
+                          instrument: instruments[offer.screener]?.abbrev ?? offer.screener,
+                          score: offer.score,
+                          cutoff: offer.cutoff,
+                        })}
                       </p>
                       <div className="row row--tight">
                         <button
@@ -383,14 +418,14 @@ export default function Questionnaires({
                           className="btn btn--sm btn--primary"
                           onClick={() => acceptOffer(offer.to)}
                         >
-                          Answer these
+                          {t("questionnaires.answerThese")}
                         </button>
                         <button
                           type="button"
                           className="btn btn--sm btn--ghost"
                           onClick={() => declineOffer(offer.to)}
                         >
-                          Not now
+                          {t("common.notNow")}
                         </button>
                       </div>
                     </div>
@@ -408,11 +443,11 @@ export default function Questionnaires({
             <IconInfo size={16} style={{ color: "var(--warn-ink)", flex: "none", marginTop: 2 }} />
             <div style={{ minWidth: 0 }}>
               <p className="meta">
-                Skipped for now:{" "}
-                <strong>
-                  {[...declined].map((key) => instruments[key]?.abbrev ?? key).join(", ")}
-                </strong>
-                . These stay on your record as recommended, and you can add them at any time.
+                <Trans
+                  i18nKey="questionnaires.skipped"
+                  components={[<strong key="0" />]}
+                  values={{ list: [...declined].map((key) => instruments[key]?.abbrev ?? key).join(", ") }}
+                />
               </p>
               <button
                 type="button"
@@ -420,7 +455,7 @@ export default function Questionnaires({
                 style={{ marginTop: "var(--s2)" }}
                 onClick={() => setDeclined(new Set())}
               >
-                Change my mind
+                {t("questionnaires.changeMyMind")}
               </button>
             </div>
           </div>
@@ -437,7 +472,7 @@ export default function Questionnaires({
               className="steprail__step"
               data-state={p.key === current ? "active" : p.complete ? "done" : "todo"}
               onClick={() => setCurrent(p.key)}
-              title={p.escalated ? "Added because your screening answer indicated it" : undefined}
+              title={p.escalated ? t("questionnaires.escalatedTitle") : undefined}
             >
               <span className="steprail__n">
                 {p.answered}/{p.total} {p.complete && <IconCheck size={11} />}
@@ -455,8 +490,8 @@ export default function Questionnaires({
         <Panel bracketed>
           <div className="row row--between" style={{ marginBottom: "var(--s4)" }}>
             <div className="stack stack-1">
-              <span className="label label--signal">{spec?.name}</span>
-              <span className="meta">{INTRO[current]}</span>
+              <span className="label label--signal">{instrumentName(t, current, spec)}</span>
+              <span className="meta">{t(`questionnaires.intro.${current}`, { defaultValue: "" })}</span>
             </div>
             <Chip tone="ghost">
               {Math.min(index + 1, items.length)} / {items.length}
@@ -467,7 +502,7 @@ export default function Questionnaires({
 
           <div ref={scrollRef} className="stack stack-5" style={{ marginTop: "var(--s6)", minHeight: 250 }}>
             {!item ? (
-              <p className="meta">No items.</p>
+              <p className="meta">{t("questionnaires.noItems")}</p>
             ) : isVas ? (
               <VasItem
                 item={item}
@@ -482,7 +517,11 @@ export default function Questionnaires({
               />
             ) : (
               <>
-                <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.45, maxWidth: "48ch" }}>{item.text}</p>
+                {/* `em` not `ch`: a 48ch measure is tuned to Latin glyph widths
+                    and truncates a Tamil question to a narrow column. */}
+                <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.5, maxWidth: "34em" }}>
+                  {itemText(t, item)}
+                </p>
                 <div className="stack stack-2">
                   {options.map((option, i) => (
                     <button
@@ -493,12 +532,16 @@ export default function Questionnaires({
                       onClick={() => answer(option.value)}
                     >
                       <span className="option__key">{i + 1}</span>
-                      <span>{option.label}</span>
+                      <span>{optionLabel(t, option.label)}</span>
                     </button>
                   ))}
                 </div>
                 <p className="meta dim">
-                  Press <Kbd>1</Kbd>–<Kbd>{options.length}</Kbd> to answer · <Kbd>←</Kbd> <Kbd>→</Kbd> to move
+                  <Trans
+                    i18nKey="questionnaires.keyHint"
+                    components={[<Kbd key="0" />, <Kbd key="1" />, <Kbd key="2" />, <Kbd key="3" />]}
+                    values={{ max: options.length }}
+                  />
                 </p>
               </>
             )}
@@ -514,7 +557,7 @@ export default function Questionnaires({
                 onClick={() => setIndex((i) => Math.max(0, i - 1))}
                 disabled={index === 0}
               >
-                ← Back
+                ← {t("common.back")}
               </button>
               <button
                 type="button"
@@ -522,49 +565,53 @@ export default function Questionnaires({
                 onClick={() => setIndex((i) => Math.min(items.length - 1, i + 1))}
                 disabled={index >= items.length - 1}
               >
-                Next →
+                {t("common.next")} →
               </button>
             </div>
 
             {nextKey ? (
               <button type="button" className="btn btn--primary btn--sm" onClick={goNext}>
-                Continue to {instruments[nextKey]?.abbrev ?? nextKey}
+                {t("questionnaires.continueTo", {
+                  instrument: instruments[nextKey]?.abbrev ?? nextKey,
+                })}
               </button>
             ) : (
               <button type="button" className="btn btn--primary" onClick={finish} disabled={!allDone}>
-                {allDone ? "Finish questionnaires" : "Answer all items to finish"}
+                {t(allDone ? "questionnaires.finish" : "questionnaires.finishBlocked")}
               </button>
             )}
           </div>
         </Panel>
 
         <div className="stack stack-4">
-          <Panel title="Running score" tight headPlain>
+          <Panel title={t("questionnaires.runningScore")} tight headPlain>
             <div className="stack stack-3">
               {current !== "vas" && current !== "psqi" ? (
                 <Readout
-                  label={`${spec?.abbrev} so far`}
+                  label={t("questionnaires.soFar", { instrument: spec?.abbrev ?? current })}
                   value={runningScore(current)}
                   unit={`/ ${spec?.max_score}`}
                   size="md"
                   tone="data"
                   note={
                     answeredHere < items.length
-                      ? `${items.length - answeredHere} left`
+                      ? t("questionnaires.leftCount", { count: items.length - answeredHere })
                       : spec?.escalates_to
                         ? accepted.has(spec.escalates_to)
-                          ? `Above the cut-point — ${spec.escalates_to.toUpperCase()} added`
+                          ? t("questionnaires.aboveCutAdded", {
+                              instrument: spec.escalates_to.toUpperCase(),
+                            })
                           : declined.has(spec.escalates_to)
-                            ? `Above the cut-point — ${spec.escalates_to.toUpperCase()} deferred`
-                            : "Below the cut-point — no further questions needed"
-                        : "complete"
+                            ? t("questionnaires.aboveCutDeferred", {
+                                instrument: spec.escalates_to.toUpperCase(),
+                              })
+                            : t("questionnaires.belowCut")
+                        : t("questionnaires.complete")
                   }
                 />
               ) : (
                 <p className="meta">
-                  {current === "vas"
-                    ? "Each scale is reported separately rather than summed."
-                    : "The PSQI is scored as seven components rather than an item total."}
+                  {t(current === "vas" ? "questionnaires.vasSeparate" : "questionnaires.psqiComponents")}
                 </p>
               )}
               <div className="tickrule" />
@@ -576,30 +623,25 @@ export default function Questionnaires({
 
           {/* -- why the battery is this length -------------------------------- */}
           <Panel tone="sunken" tight>
-            <span className="label">Why so few questions?</span>
+            <span className="label">{t("questionnaires.whyFewTitle")}</span>
             <p className="meta" style={{ marginTop: "var(--s1)" }}>
-              Everyone answers an 18-item core. Longer anxiety, stress and sleep questionnaires are only
-              offered if your short answers indicate them — which is exactly how these instruments are
-              designed to be used — and when they are, they only ask what has not already been asked.
-              You are not getting a lighter assessment; you are getting a shorter one that still covers
-              every domain that changes your treatment.
+              {t("questionnaires.whyFewBody")}
             </p>
             {unlocked.length > 0 && (
               <p className="row row--tight meta" style={{ marginTop: "var(--s2)", color: "var(--ok-ink)" }}>
                 <IconCheck size={13} />
-                Added: {unlocked.map((u) => instruments[u]?.abbrev ?? u).join(", ")}.
+                {t("questionnaires.added", {
+                  list: unlocked.map((u) => instruments[u]?.abbrev ?? u).join(", "),
+                })}
               </p>
             )}
           </Panel>
 
           {current === "thi" && (
             <Panel tone="sunken" tight>
-              <span className="label">What these five questions measure</span>
+              <span className="label">{t("questionnaires.thiExplainTitle")}</span>
               <p className="meta" style={{ marginTop: "var(--s1)" }}>
-                <em>Handicap</em> — how much tinnitus interferes with your life — not loudness. Five items,
-                one each for sleep, concentration, anxiety, daily activities and mood, drawn from the
-                Tinnitus Handicap Inventory and scored onto its 0–100 scale so your score stays comparable
-                with any you had before.
+                <Trans i18nKey="questionnaires.thiExplainBody" components={[<em key="0" />]} />
               </p>
             </Panel>
           )}
@@ -619,12 +661,17 @@ function VasItem({
   value: number;
   onChange(value: number): void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="stack stack-5">
-      <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.45, maxWidth: "48ch" }}>
-        {item.prompt ?? item.text}
-      </p>
-      <Readout label={item.label} value={value.toFixed(1)} unit="/ 10" size="lg" tone="signal" />
+      <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.5, maxWidth: "34em" }}>{itemText(t, item)}</p>
+      <Readout
+        label={t(`instruments.vasLabels.${item.id}`, { defaultValue: item.label ?? "" })}
+        value={value.toFixed(1)}
+        unit="/ 10"
+        size="lg"
+        tone="signal"
+      />
       <div>
         <input
           className="fader"
@@ -636,8 +683,8 @@ function VasItem({
           onChange={(e) => onChange(Number(e.target.value))}
         />
         <div className="fader-scale">
-          <span>{item.low ?? "0"}</span>
-          <span>{item.high ?? "10"}</span>
+          <span>{anchorLabel(t, item.low, "0")}</span>
+          <span>{anchorLabel(t, item.high, "10")}</span>
         </div>
       </div>
     </div>
@@ -653,10 +700,11 @@ function FreeEntryItem({
   value: number | string | undefined;
   onChange(value: number | string): void;
 }) {
+  const { t } = useTranslation();
   const isTime = item.kind === "time";
   return (
     <div className="stack stack-4">
-      <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.45, maxWidth: "48ch" }}>{item.text}</p>
+      <p style={{ fontSize: "var(--fs-lead)", lineHeight: 1.5, maxWidth: "34em" }}>{itemText(t, item)}</p>
       <div className="row">
         <input
           className="input input--mono"
@@ -668,7 +716,11 @@ function FreeEntryItem({
           value={value ?? ""}
           onChange={(e) => onChange(isTime ? e.target.value : Number(e.target.value))}
         />
-        {item.unit && <span className="meta">{item.unit}</span>}
+        {item.unit && (
+          <span className="meta">
+            {t(`instruments.units.${item.unit}`, { defaultValue: item.unit })}
+          </span>
+        )}
       </div>
     </div>
   );

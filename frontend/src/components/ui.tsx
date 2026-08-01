@@ -18,7 +18,22 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { useSession, type Theme } from "../state/session";
+import {
+  EM_DASH,
+  formatDate,
+  formatDateTime,
+  formatDayMonth,
+  formatDecimal,
+  formatDuration,
+  formatInteger,
+  formatMonths,
+  formatPercent,
+  formatRelativeDays,
+  formatTime,
+  formatWeekday,
+} from "../i18n/format";
 import { IconCheck, IconChevronRight, IconClose, IconMoon, IconSun } from "./icons";
 
 /* ------------------------------------------------------------------------- */
@@ -67,8 +82,13 @@ export function BrandMark({ size = 34, title }: { size?: number; title?: string 
   );
 }
 
+/**
+ * The wordmark. `subtitle` is passed in already translated by the caller —
+ * "EchoSense" itself is a proper noun and stays in Latin script in every
+ * language, because a transliterated product name is not the product name.
+ */
 export function Brand({
-  subtitle = "Tinnitus platform",
+  subtitle,
   size = 34,
   large = false,
 }: {
@@ -204,9 +224,13 @@ const URGENCY_TONE: Record<string, "crit" | "warn" | "info" | "ok"> = {
 };
 
 export function UrgencyChip({ urgency }: { urgency: string }) {
+  const { t } = useTranslation();
   return (
     <Chip tone={URGENCY_TONE[urgency] ?? "ghost"} dot>
-      {urgency}
+      {/* Falls through to the raw token if the API introduces an urgency this
+          client has no translation for — an untranslated word beats a blank
+          chip on a screen whose whole job is conveying urgency. */}
+      {t(`urgency.${urgency}`, { defaultValue: urgency })}
     </Chip>
   );
 }
@@ -416,8 +440,9 @@ export function StepRail({
   onJump?(index: number): void;
   completed: Set<string>;
 }) {
+  const { t } = useTranslation();
   return (
-    <nav className="steprail" aria-label="Assessment progress">
+    <nav className="steprail" aria-label={t("assessment.progressLabel")}>
       {steps.map((step, index) => {
         const state = index === current ? "active" : completed.has(step.key) ? "done" : "todo";
         const reachable = index <= current || completed.has(step.key);
@@ -446,10 +471,11 @@ export function StepRail({
 /* ------------------------------------------------------------------------- */
 /* States                                                                     */
 /* ------------------------------------------------------------------------- */
-export function Loading({ label = "Loading", rows = 3 }: { label?: string; rows?: number }) {
+export function Loading({ label, rows = 3 }: { label?: string; rows?: number }) {
+  const { t } = useTranslation();
   return (
     <div className="stack stack-2" aria-busy="true" aria-live="polite">
-      <span className="label">{label}…</span>
+      <span className="label">{label ?? t("common.loading")}…</span>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="skeleton" style={{ height: 14, width: `${100 - i * 12}%` }} />
       ))}
@@ -476,18 +502,28 @@ export function EmptyState({
   );
 }
 
+/**
+ * The failure surface for a whole screen.
+ *
+ * The heading and the retry affordance translate; the message underneath is
+ * whatever the server said. Server `detail` strings are not translated by this
+ * client — inventing a local paraphrase of a message the backend authored would
+ * mean a patient and their clinician reading two different accounts of the same
+ * failure. See the final report for how to make these translatable end to end.
+ */
 export function ErrorState({ error, retry }: { error: unknown; retry?(): void }) {
+  const { t } = useTranslation();
   const message = error instanceof Error ? error.message : String(error);
   return (
     <Panel tone="crit" tight>
       <div className="stack stack-2">
         <span className="label" style={{ color: "var(--crit-ink)" }}>
-          Request failed
+          {t("errors.requestFailed")}
         </span>
         <p style={{ fontSize: "var(--fs-small)" }}>{message}</p>
         {retry && (
           <button type="button" className="btn btn--sm" onClick={retry}>
-            Try again
+            {t("common.retry")}
           </button>
         )}
       </div>
@@ -511,6 +547,7 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const { t } = useTranslation();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -537,7 +574,7 @@ export function Modal({
       >
         <div className="row row--between" style={{ marginBottom: "var(--s4)" }}>
           <h3 className="panel__title">{title}</h3>
-          <button type="button" className="btn btn--sm btn--ghost" onClick={onClose} aria-label="Close">
+          <button type="button" className="btn btn--sm btn--ghost" onClick={onClose} aria-label={t("common.close")}>
             <IconClose size={15} />
           </button>
         </div>
@@ -577,18 +614,20 @@ export function ToastStack() {
 }
 
 export function ThemeToggle() {
+  const { t } = useTranslation();
   const theme = useSession((s) => s.theme);
   const setTheme = useSession((s) => s.setTheme);
   // Dark is the product's default, so the toggle is a simple two-way switch
   // rather than a three-state cycle nobody can predict.
   const next: Theme = theme === "light" ? "dark" : "light";
+  const label = t("theme.switchTo", { mode: t(`theme.${next}`) });
   return (
     <button
       type="button"
       className="btn btn--sm btn--ghost btn--icon"
       onClick={() => setTheme(next)}
-      title={`Switch to ${next} mode`}
-      aria-label={`Switch to ${next} mode`}
+      title={label}
+      aria-label={label}
     >
       {theme === "light" ? <IconMoon size={17} /> : <IconSun size={17} />}
     </button>
@@ -699,72 +738,82 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncSt
 /* ------------------------------------------------------------------------- */
 /* Formatters                                                                 */
 /* ------------------------------------------------------------------------- */
+/**
+ * The formatting surface, unchanged in shape and now locale-aware underneath.
+ *
+ * Every date, relative time and grouped number routes through `i18n/format`,
+ * which reads the active language *at call time* — so a language switch
+ * reformats the screen already on the glass without a reload and without a
+ * single one of the several hundred `fmt.*` call sites changing.
+ *
+ * **Physical quantities deliberately stay in Latin digits and SI notation.**
+ * `hz`, `db` and `signed` are instrument readings: "6.30k", "45", "+3.2". A
+ * clinician reading an audiogram in Hindi still reads decibels the way the
+ * literature, the printed report and the device itself write them, and the
+ * chart axes they sit on are drawn to a fixed pixel budget that locale-grouped
+ * digits would overflow. Only the labels around them translate.
+ */
 export const fmt = {
   hz(value: number | null | undefined): string {
-    if (value === null || value === undefined) return "—";
+    if (value === null || value === undefined) return EM_DASH;
     return value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 1 : 2)}k` : String(Math.round(value));
   },
   hzFull(value: number | null | undefined): string {
-    return value === null || value === undefined ? "—" : `${Math.round(value)} Hz`;
+    return value === null || value === undefined ? EM_DASH : `${Math.round(value)} Hz`;
   },
   db(value: number | null | undefined, digits = 0): string {
-    return value === null || value === undefined ? "—" : value.toFixed(digits);
+    return value === null || value === undefined ? EM_DASH : value.toFixed(digits);
   },
   pct(value: number | null | undefined, digits = 0): string {
-    return value === null || value === undefined ? "—" : `${(value * 100).toFixed(digits)}%`;
+    return value === null || value === undefined ? EM_DASH : formatPercent(value, digits);
   },
   pct100(value: number | null | undefined, digits = 0): string {
-    return value === null || value === undefined ? "—" : `${value.toFixed(digits)}%`;
+    return value === null || value === undefined ? EM_DASH : formatPercent(value / 100, digits);
   },
   num(value: number | null | undefined, digits = 1): string {
-    return value === null || value === undefined ? "—" : value.toFixed(digits);
+    return value === null || value === undefined ? EM_DASH : formatDecimal(value, digits);
   },
   int(value: number | null | undefined): string {
-    return value === null || value === undefined ? "—" : String(Math.round(value));
+    return value === null || value === undefined ? EM_DASH : formatInteger(value);
   },
   date(value: string | null | undefined): string {
-    if (!value) return "—";
-    const d = new Date(value);
-    return Number.isNaN(d.getTime())
-      ? "—"
-      : d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+    return formatDate(value);
   },
   dateTime(value: string | null | undefined): string {
-    if (!value) return "—";
-    const d = new Date(value);
-    return Number.isNaN(d.getTime())
-      ? "—"
-      : d.toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    return formatDateTime(value);
+  },
+  time(value: string | null | undefined): string {
+    return formatTime(value);
+  },
+  weekday(value: string | null | undefined, long = false): string {
+    return formatWeekday(value, long);
+  },
+  dayMonth(value: string | null | undefined): string {
+    return formatDayMonth(value);
   },
   ago(value: string | null | undefined): string {
-    if (!value) return "never";
-    const then = new Date(value).getTime();
-    if (Number.isNaN(then)) return "—";
-    const days = Math.floor((Date.now() - then) / 86_400_000);
-    if (days < 0) return `in ${Math.abs(days)}d`;
-    if (days === 0) return "today";
-    if (days === 1) return "yesterday";
-    if (days < 30) return `${days}d ago`;
-    if (days < 365) return `${Math.floor(days / 30)}mo ago`;
-    return `${(days / 365).toFixed(1)}y ago`;
+    return formatRelativeDays(value);
   },
   duration(minutes: number | null | undefined): string {
-    if (minutes === null || minutes === undefined) return "—";
-    if (minutes < 60) return `${Math.round(minutes)} min`;
-    const h = Math.floor(minutes / 60);
-    const m = Math.round(minutes % 60);
-    return m ? `${h}h ${m}m` : `${h}h`;
+    return minutes === null || minutes === undefined ? EM_DASH : formatDuration(minutes);
   },
   months(value: number | null | undefined): string {
-    if (value === null || value === undefined) return "—";
-    return value >= 24 ? `${(value / 12).toFixed(1)} yr` : `${Math.round(value)} mo`;
+    return value === null || value === undefined ? EM_DASH : formatMonths(value);
   },
+  /**
+   * Humanise a backend enum ("no_show" → "No Show").
+   *
+   * A last-resort fallback only. Anything a patient reads should be looked up
+   * by key in the translation files — this exists for diagnostic strings and
+   * for enum values the API may add after this client shipped, where showing
+   * the raw token is worse than showing an untranslated but legible word.
+   */
   titleCase(value: string | null | undefined): string {
-    if (!value) return "—";
+    if (!value) return EM_DASH;
     return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   },
   signed(value: number | null | undefined, digits = 1): string {
-    if (value === null || value === undefined) return "—";
+    if (value === null || value === undefined) return EM_DASH;
     return `${value >= 0 ? "+" : ""}${value.toFixed(digits)}`;
   },
 };
@@ -853,7 +902,14 @@ export function useHotkey(key: string, handler: () => void, label?: string, enab
   }, [key, label, enabled, register]);
 }
 
-export function Kbd({ children }: { children: ReactNode }) {
+/**
+ * A keycap.
+ *
+ * `children` is optional because this is also used as a `<Trans>` component
+ * placeholder — there the element is written with no children and react-i18next
+ * substitutes the text from the translation file at render time.
+ */
+export function Kbd({ children }: { children?: ReactNode }) {
   return (
     <kbd
       style={{

@@ -3,22 +3,32 @@
  *
  * The demo accounts are listed inline and fill the form on click. A reviewer with
  * five minutes should not have to find credentials in a README.
+ *
+ * **The language selector is in the header of this screen, not behind the
+ * login.** Someone who cannot read English cannot be asked to authenticate
+ * before they are allowed to change the language — the choice made here applies
+ * to this page immediately, is held in localStorage while there is no account to
+ * write it to, and is carried up onto the account on the first successful
+ * sign-in. See `syncLocaleOnLogin` in `state/session`.
  */
 
 import { useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import { Brand, Field, Loading, Panel, ThemeToggle, useAsync } from "../components/ui";
+import { LanguageSelector } from "../components/LanguageSelector";
 import { IconChat, IconEar, IconTrend, IconWave } from "../components/icons";
 
 const FEATURES = [
-  { icon: IconEar, label: "Hearing test", detail: "In your browser, in 5 minutes" },
-  { icon: IconWave, label: "Sound therapy", detail: "Tuned to your own tinnitus" },
-  { icon: IconTrend, label: "Track progress", detail: "See if it is actually working" },
-  { icon: IconChat, label: "Support, any hour", detail: "In six languages" },
+  { icon: IconEar, key: "hearingTest" },
+  { icon: IconWave, key: "soundTherapy" },
+  { icon: IconTrend, key: "trackProgress" },
+  { icon: IconChat, key: "support" },
 ];
 
 export default function Login() {
+  const { t } = useTranslation();
   const login = useSession((s) => s.login);
   const register = useSession((s) => s.register);
   const toast = useSession((s) => s.toast);
@@ -41,7 +51,7 @@ export default function Login() {
     try {
       if (mode === "login") {
         const session = await login(email.trim(), password);
-        toast(`Signed in as ${session.full_name}`, "ok");
+        toast(t("auth.signedInAs", { name: session.full_name }), "ok");
       } else {
         const session = await register({
           email: email.trim(),
@@ -49,10 +59,10 @@ export default function Login() {
           full_name: fullName.trim(),
           role,
         });
-        toast(`Account created for ${session.full_name}`, "ok");
+        toast(t("auth.accountCreatedFor", { name: session.full_name }), "ok");
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not reach the API. Is the backend running on port 8000?");
+      setError(err instanceof ApiError ? err.message : t("errors.apiUnreachable"));
     } finally {
       setBusy(false);
     }
@@ -72,8 +82,12 @@ export default function Login() {
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <header className="topbar">
         <div className="topbar__inner">
-          <Brand />
+          <Brand subtitle={t("shell.brandSubtitlePatient")} />
           <span className="spacer" />
+          {/* Full variant, not compact: on the one screen where the reader may
+              not understand a single other word, the control has to name the
+              language it is currently in rather than be a bare globe glyph. */}
+          <LanguageSelector />
           <ThemeToggle />
         </div>
       </header>
@@ -83,24 +97,28 @@ export default function Login() {
           {/* -- pitch ------------------------------------------------------- */}
           <div className="stack stack-5">
             <div className="stack stack-3">
-              <h1 style={{ fontSize: "clamp(2rem, 4.5vw, 3rem)", maxWidth: "18ch" }}>
-                Take control of your tinnitus.
+              {/* No `maxWidth` in ch here. A ch unit is the width of "0" in the
+                  current face, and Tamil and Devanagari set far wider per
+                  character than Latin — an 18ch cap that frames the English
+                  headline cuts the Tamil one to three words a line. */}
+              <h1 style={{ fontSize: "clamp(2rem, 4.5vw, 3rem)", maxWidth: "20em" }}>
+                {t("auth.headline")}
               </h1>
-              <p className="lead">
-                Measure it properly, then treat it with sound built from your own results.
-              </p>
+              <p className="lead">{t("auth.subhead")}</p>
             </div>
 
             <div className="grid grid-2">
               {FEATURES.map((item) => (
-                <Panel key={item.label} tight>
+                <Panel key={item.key} tight>
                   <div className="row row--tight">
                     <span className="iconbadge">
                       <item.icon size={19} />
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <strong style={{ fontSize: "var(--fs-small)", display: "block" }}>{item.label}</strong>
-                      <span className="meta">{item.detail}</span>
+                      <strong style={{ fontSize: "var(--fs-small)", display: "block" }}>
+                        {t(`auth.features.${item.key}`)}
+                      </strong>
+                      <span className="meta">{t(`auth.features.${item.key}Detail`)}</span>
                     </div>
                   </div>
                 </Panel>
@@ -120,7 +138,7 @@ export default function Login() {
                   aria-pressed={mode === "login"}
                   onClick={() => setMode("login")}
                 >
-                  Sign in
+                  {t("auth.signIn")}
                 </button>
                 <button
                   type="button"
@@ -129,14 +147,14 @@ export default function Login() {
                   aria-pressed={mode === "register"}
                   onClick={() => setMode("register")}
                 >
-                  Create account
+                  {t("auth.createAccount")}
                 </button>
               </div>
 
               <form className="stack stack-4" onSubmit={submit}>
                 {mode === "register" && (
                   <>
-                    <Field label="Full name">
+                    <Field label={t("auth.fullName")}>
                       <input
                         className="input"
                         value={fullName}
@@ -146,16 +164,22 @@ export default function Login() {
                         autoComplete="name"
                       />
                     </Field>
-                    <Field label="Account type">
+                    <Field label={t("auth.accountType")}>
                       <select className="select" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
-                        <option value="patient">Patient</option>
-                        <option value="clinician">Audiologist / clinician</option>
+                        <option value="patient">{t("auth.rolePatient")}</option>
+                        <option value="clinician">{t("auth.roleClinician")}</option>
                       </select>
+                    </Field>
+                    {/* Shown on the registration form as well as the header: the
+                        language picked here is written onto the new account, so
+                        it is a field of the form as much as a page control. */}
+                    <Field label={t("language.label")}>
+                      <LanguageSelector variant="block" align="start" />
                     </Field>
                   </>
                 )}
 
-                <Field label="Email">
+                <Field label={t("auth.email")}>
                   <input
                     className="input"
                     type="email"
@@ -167,8 +191,8 @@ export default function Login() {
                 </Field>
 
                 <Field
-                  label="Password"
-                  hint={mode === "register" ? "At least 8 characters." : undefined}
+                  label={t("auth.password")}
+                  hint={mode === "register" ? t("auth.passwordHint") : undefined}
                 >
                   <input
                     className="input"
@@ -188,21 +212,21 @@ export default function Login() {
                 )}
 
                 <button type="submit" className="btn btn--primary btn--lg btn--block" disabled={busy}>
-                  {busy ? "Working…" : mode === "login" ? "Sign in" : "Create account"}
+                  {busy ? t("common.working") : t(mode === "login" ? "auth.signIn" : "auth.createAccount")}
                 </button>
               </form>
             </Panel>
 
-            {demo.loading && <Loading label="Loading demo accounts" rows={2} />}
+            {demo.loading && <Loading label={t("auth.demo.loading")} rows={2} />}
 
             {demo.data?.seeded && (
-              <Panel title="Demonstration accounts" tone="sunken" tight>
+              <Panel title={t("auth.demo.title")} tone="sunken" tight>
                 <p className="meta" style={{ marginBottom: "var(--s3)" }}>
-                  Seeded records with full longitudinal history. Click to fill the form.
+                  {t("auth.demo.intro")}
                 </p>
 
                 <div className="stack stack-2">
-                  <span className="label">Clinician</span>
+                  <span className="label">{t("auth.demo.clinician")}</span>
                   {clinicians.map((account) => (
                     <button
                       key={account.email}
@@ -220,7 +244,7 @@ export default function Login() {
                   ))}
 
                   <span className="label" style={{ marginTop: "var(--s2)" }}>
-                    Patients
+                    {t("auth.demo.patients")}
                   </span>
                   {patients.slice(0, 4).map((account) => (
                     <button
@@ -240,16 +264,19 @@ export default function Login() {
                 </div>
 
                 <p className="meta mono" style={{ marginTop: "var(--s3)" }}>
-                  password: {demo.data.accounts[0]?.password}
+                  {t("auth.demo.password", { password: demo.data.accounts[0]?.password })}
                 </p>
               </Panel>
             )}
 
             {demo.data && !demo.data.seeded && (
               <Panel tone="warn" tight>
+                {/* <Trans> rather than t(): the sentence wraps a <code> element
+                    around a shell command, and the command sits in a different
+                    place in Tamil and Hindi word order. Splitting it into three
+                    concatenated fragments would hard-code English syntax. */}
                 <p className="meta">
-                  No demo data found. Run <code>npm run seed</code> from the project root to create the
-                  demonstration cohort.
+                  <Trans i18nKey="auth.demo.missing" components={[<code key="0" />]} />
                 </p>
               </Panel>
             )}
@@ -257,8 +284,7 @@ export default function Login() {
             {health.error ? (
               <Panel tone="crit" tight>
                 <p className="meta">
-                  Cannot reach the API at <code>127.0.0.1:8000</code>. Start it with{" "}
-                  <code>npm run dev</code>.
+                  <Trans i18nKey="auth.apiDown" components={[<code key="0" />, <code key="1" />]} />
                 </p>
                 <p className="meta dim" style={{ marginTop: "var(--s2)" }}>
                   {health.error instanceof Error ? health.error.message : String(health.error)}

@@ -17,16 +17,19 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { engine, REFERENCE_SPL_DB, type Transducer } from "../../audio/engine";
 import { Chip, Panel, Readout } from "../../components/ui";
 import { IconPlay, IconStop } from "../../components/icons";
 
-const TRANSDUCERS: { value: Transducer; label: string; help: string }[] = [
-  { value: "circumaural", label: "Over-ear headphones", help: "Cups fully enclose the ear (e.g. studio or gaming headphones)." },
-  { value: "supra_aural", label: "On-ear headphones", help: "Pads rest on the ear rather than around it." },
-  { value: "insert", label: "In-ear / earbuds", help: "Tips sit inside the ear canal." },
-  { value: "unknown", label: "Not sure", help: "Nominal corrections will be used and results flagged as approximate." },
-];
+/**
+ * Transducer classes, in the order they are offered.
+ *
+ * The value is the ISO 389 table key and stays in English — it is written to
+ * the device profile and selects the RETSPL correction server-side. Only the
+ * label and the help text are translated.
+ */
+const TRANSDUCERS: Transducer[] = ["circumaural", "supra_aural", "insert", "unknown"];
 
 export interface CalibrationResult {
   transducer: Transducer;
@@ -46,6 +49,7 @@ export default function Calibration({
   onComplete(result: CalibrationResult): void;
   initial?: Partial<CalibrationResult>;
 }) {
+  const { t } = useTranslation();
   const [transducer, setTransducer] = useState<Transducer>((initial?.transducer as Transducer) ?? "circumaural");
   const [refDbfs, setRefDbfs] = useState(initial?.output_gain_db ?? -22);
   const [playing, setPlaying] = useState(false);
@@ -119,67 +123,74 @@ export default function Calibration({
     <div className="stack stack-5">
       <Panel tone="sunken" tight>
         <div className="stack stack-2">
-          <span className="label">Before you start</span>
-          <p className="meta" style={{ maxWidth: "72ch" }}>
-            You need headphones — not speakers. Find the quietest room available and turn off fans, air
-            conditioning and anything with a hum. This takes about two minutes and everything after it depends
-            on getting it right.
-          </p>
-          <p className="meta" style={{ maxWidth: "72ch" }}>
-            <strong>What this can and cannot do:</strong> a browser cannot know the actual sound pressure at your
-            eardrum, so these are <em>screening estimates</em>, not calibrated clinical audiometry. They are
-            reliable for tracking your own change over time on the same hardware. They are not a substitute for a
-            test in a sound booth.
+          <span className="label">{t("calibration.beforeStart")}</span>
+          <p className="meta" style={{ maxWidth: "56em" }}>{t("calibration.intro")}</p>
+          <p className="meta" style={{ maxWidth: "56em" }}>
+            <Trans i18nKey="calibration.honesty" components={[<strong key="0" />, <em key="1" />]} />
           </p>
         </div>
       </Panel>
 
       {/* -- 1. transducer ---------------------------------------------------- */}
-      <Panel title="1 · What are you listening through?" bracketed>
+      <Panel title={t("calibration.step1")} bracketed>
         <div className="grid grid-2" style={{ gap: "var(--s2)" }}>
           {TRANSDUCERS.map((option) => (
             <button
-              key={option.value}
+              key={option}
               type="button"
               className="option"
-              aria-pressed={transducer === option.value}
-              onClick={() => setTransducer(option.value)}
+              aria-pressed={transducer === option}
+              onClick={() => setTransducer(option)}
             >
               <span style={{ minWidth: 0 }}>
-                <span style={{ display: "block", fontWeight: 600 }}>{option.label}</span>
+                <span style={{ display: "block", fontWeight: 600 }}>
+                  {t(`calibration.transducer.${option}`)}
+                </span>
                 <span className="meta" style={{ display: "block" }}>
-                  {option.help}
+                  {t(`calibration.transducer.${option}Help`)}
                 </span>
               </span>
             </button>
           ))}
         </div>
-        <p className="meta" style={{ marginTop: "var(--s3)" }}>
-          This selects the reference threshold table (ISO 389) used to convert output level into estimated dB HL.
-          Getting it wrong shifts every threshold by up to 10 dB.
-        </p>
+        <p className="meta" style={{ marginTop: "var(--s3)" }}>{t("calibration.transducerNote")}</p>
       </Panel>
 
       {/* -- 2. levelling ----------------------------------------------------- */}
-      <Panel title="2 · Set the reference level" bracketed>
+      <Panel title={t("calibration.step2")} bracketed>
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "220px" }}>
           <div className="stack stack-4">
-            <p style={{ fontSize: "var(--fs-small)", maxWidth: "60ch" }}>
-              Start the tone, then set your <strong>device volume</strong> to a comfortable listening level. Now
-              use the slider below to bring the tone to the loudness of{" "}
-              <strong>someone talking to you across a table</strong> — clearly audible, not loud.
+            <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+              <Trans
+                i18nKey="calibration.levelLead"
+                components={[<strong key="0" />, <strong key="1" />]}
+              />
             </p>
 
             <div className="row">
               <button type="button" className={`btn ${playing ? "" : "btn--primary"}`} onClick={toggleReference}>
-                {playing ? <><IconStop size={15} />Stop tone</> : <><IconPlay size={15} />Play 1 kHz tone</>}
+                {playing ? (
+                  <>
+                    <IconStop size={15} />
+                    {t("calibration.stopTone")}
+                  </>
+                ) : (
+                  <>
+                    <IconPlay size={15} />
+                    {t("calibration.playTone")}
+                  </>
+                )}
               </button>
-              {playing && <Chip tone="signal" live>playing</Chip>}
+              {playing && (
+                <Chip tone="signal" live>
+                  {t("calibration.playing")}
+                </Chip>
+              )}
             </div>
 
             <div>
               <div className="row row--between row--baseline">
-                <span className="label">Reference level</span>
+                <span className="label">{t("calibration.referenceLevel")}</span>
                 <span className="mono" style={{ fontWeight: 600 }}>
                   {refDbfs.toFixed(0)} dBFS
                 </span>
@@ -194,8 +205,8 @@ export default function Calibration({
                 onChange={(e) => setRefDbfs(Number(e.target.value))}
               />
               <div className="fader-scale">
-                <span>quieter</span>
-                <span>louder</span>
+                <span>{t("calibration.quieter")}</span>
+                <span>{t("calibration.louder")}</span>
               </div>
             </div>
 
@@ -205,42 +216,50 @@ export default function Calibration({
                 checked={levelled}
                 onChange={(e) => setLevelled(e.target.checked)}
               />
-              <span>The tone is now at conversational loudness — comfortable, clearly audible.</span>
+              <span>{t("calibration.levelledConfirm")}</span>
             </label>
 
             <Panel tone="warn" tight>
-              <p className="meta">
-                Do not change your device volume again after this point. Everything measured afterwards is
-                referenced to this setting, so changing it invalidates the whole test.
-              </p>
+              <p className="meta">{t("calibration.doNotChange")}</p>
             </Panel>
           </div>
 
           <div className="stack stack-3">
-            <Readout label="Anchor" value={REFERENCE_SPL_DB} unit="dB SPL" size="md" note="assumed conversational level" />
             <Readout
-              label="Max reachable"
+              label={t("calibration.anchor")}
+              value={REFERENCE_SPL_DB}
+              unit="dB SPL"
+              size="md"
+              note={t("calibration.anchorNote")}
+            />
+            <Readout
+              label={t("calibration.maxReachable")}
               value={levelled ? engine.maxReachableHl(1000) : "—"}
               unit="dB HL"
               size="sm"
-              note="at 1 kHz, before clipping"
+              note={t("calibration.maxReachableNote")}
             />
-            <Readout label="Sample rate" value={(engine.sampleRate / 1000).toFixed(1)} unit="kHz" size="sm" />
+            <Readout
+              label={t("calibration.sampleRate")}
+              value={(engine.sampleRate / 1000).toFixed(1)}
+              unit="kHz"
+              size="sm"
+            />
           </div>
         </div>
       </Panel>
 
       {/* -- 3. channels ------------------------------------------------------ */}
-      <Panel title="3 · Check left and right" bracketed>
-        <p className="meta" style={{ marginBottom: "var(--s3)", maxWidth: "60ch" }}>
-          Swapped channels would put every left-ear threshold on the right ear. Play each side and confirm you
-          heard it where you expect.
+      <Panel title={t("calibration.step3")} bracketed>
+        <p className="meta" style={{ marginBottom: "var(--s3)", maxWidth: "44em" }}>
+          {t("calibration.channelLead")}
         </p>
         <div className="grid grid-2">
           {(["left", "right"] as const).map((ear) => (
             <div key={ear} className="stack stack-2">
               <button type="button" className="btn btn--block" onClick={() => playEar(ear)}>
-                <IconPlay size={15} />Play in {ear} ear
+                <IconPlay size={15} />
+                {t(ear === "left" ? "calibration.playLeft" : "calibration.playRight")}
               </button>
               <label className="check">
                 <input
@@ -249,7 +268,14 @@ export default function Calibration({
                   onChange={(e) => setChannelCheck((prev) => ({ ...prev, [ear]: e.target.checked }))}
                 />
                 <span>
-                  I heard that in my <strong>{ear}</strong> ear
+                  {/* Two keys rather than one with the ear interpolated: the
+                      emphasised word sits in a different position in Tamil and
+                      Hindi word order, and a single key with a {{ear}} slot
+                      would freeze English syntax into the sentence. */}
+                  <Trans
+                    i18nKey={ear === "left" ? "calibration.heardLeft" : "calibration.heardRight"}
+                    components={[<strong key="0" />]}
+                  />
                 </span>
               </label>
             </div>
@@ -258,51 +284,46 @@ export default function Calibration({
       </Panel>
 
       {/* -- 4. ambient ------------------------------------------------------- */}
-      <Panel title="4 · Room noise (optional)" bracketed>
+      <Panel title={t("calibration.step4")} bracketed>
         <div className="row row--between row--top">
           <div className="stack stack-2" style={{ flex: 1, minWidth: 260 }}>
-            <p className="meta" style={{ maxWidth: "60ch" }}>
-              A three-second microphone sample estimates the background level. Above roughly 40 dB(A), quiet
-              tones are masked by the room and low-frequency thresholds come out worse than they really are —
-              which the report will flag rather than hide.
-            </p>
+            <p className="meta" style={{ maxWidth: "44em" }}>{t("calibration.ambientLead")}</p>
             <div className="row">
               <button type="button" className="btn btn--sm" onClick={measureAmbient} disabled={measuring}>
-                {measuring ? "Measuring…" : "Measure room noise"}
+                {t(measuring ? "calibration.measuring" : "calibration.measure")}
               </button>
               {ambient !== null && (
                 <Chip tone={ambient > 40 ? "warn" : "ok"} dot>
-                  {ambient > 40 ? "too noisy" : "acceptable"}
+                  {t(ambient > 40 ? "calibration.tooNoisy" : "calibration.acceptable")}
                 </Chip>
               )}
             </div>
             {ambient === null && !measuring && (
-              <p className="meta dim">
-                Skipping this is fine — microphone access is not required, and the report will note that the
-                environment was not verified.
-              </p>
+              <p className="meta dim">{t("calibration.skipAmbient")}</p>
             )}
           </div>
           <Readout
-            label="Ambient"
+            label={t("calibration.ambient")}
             value={ambient === null ? "—" : ambient.toFixed(0)}
             unit="dB(A)"
             size="md"
             tone={ambient !== null && ambient > 40 ? "warn" : "data"}
-            note="indicative, uncalibrated microphone"
+            note={t("calibration.ambientNote")}
           />
         </div>
       </Panel>
 
       <div className="row row--between">
         <div className="stack stack-1">
-          <span className="label">Calibration status</span>
+          <span className="label">{t("calibration.status")}</span>
           <Chip tone={quality.level === "good" ? "ok" : quality.level === "estimated" ? "warn" : "crit"} dot>
-            {ready ? quality.level : "incomplete"}
+            {ready
+              ? t(`calibration.quality.${quality.level}`, { defaultValue: quality.level })
+              : t("calibration.incomplete")}
           </Chip>
         </div>
         <button type="button" className="btn btn--primary btn--lg" onClick={finish} disabled={!ready}>
-          {ready ? "Calibration complete — continue" : "Complete all four steps to continue"}
+          {t(ready ? "calibration.finish" : "calibration.finishBlocked")}
         </button>
       </div>
     </div>

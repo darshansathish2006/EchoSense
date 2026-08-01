@@ -1165,6 +1165,74 @@ code, kbd, .mono {
 }
 
 /* ==========================================================================
+   Language selector
+   --------------------------------------------------------------------------
+   Drawn by the page rather than the operating system, so Tamil and Devanagari
+   entries render in the product's own type stack and follow the theme. The
+   menu is deliberately hard-edged with the same offset shadow as every other
+   raised surface here — it is a panel that happens to be floating, not a
+   platform popup dropped onto the page.
+   ========================================================================== */
+.langsel { position: relative; display: inline-flex; }
+.langsel--block { display: block; width: 100%; }
+
+.langsel__trigger { gap: var(--s2); }
+.langsel__current { font-weight: 700; }
+
+.langsel__caret {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  opacity: 0.65;
+  flex: none;
+}
+
+.langsel__menu {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  z-index: 120;
+  min-width: 190px;
+  padding: var(--s1);
+  background: var(--paper-raised);
+  border: var(--hairline) solid var(--ink);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  outline: none;
+}
+.langsel__menu--end { right: 0; }
+.langsel__menu--start { left: 0; }
+/* Anchored to its trigger when the selector is filling a column. */
+.langsel--block .langsel__menu { left: 0; right: 0; min-width: 0; }
+
+.langsel__option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  /* Tamil and Devanagari carry taller ascenders and deeper descenders than
+     Latin; a fixed line-height clips the vowel signs on हिन्दी. */
+  line-height: 1.7;
+}
+.langsel__option--active { background: var(--signal); color: var(--on-signal); }
+.langsel__option--active .langsel__name { color: inherit; opacity: 0.8; }
+
+.langsel__native { font-size: var(--fs-small); font-weight: 700; }
+.langsel__name {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.langsel__tick { flex: none; align-self: center; }
+
+.no-print .langsel__menu { box-shadow: var(--shadow); }
+@media print { .langsel { display: none; } }
+
+/* ==========================================================================
    Critical patient alerts
    ==========================================================================
    Top of the console, and the only block there with a filled edge. Severity is

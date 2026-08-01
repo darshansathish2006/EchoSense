@@ -24,6 +24,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError, type Analysis, type Assessment as AssessmentRow } from "../api/client";
 import { useSession } from "../state/session";
 import { engine } from "../audio/engine";
@@ -49,12 +50,19 @@ import TinnitusMatch, { type MatchResult } from "./assessment/TinnitusMatch";
 import Questionnaires, { type QuestionnaireResult } from "./assessment/Questionnaires";
 
 const STEPS = [
-  { key: "intake", label: "About you", minutes: 2 },
-  { key: "hearing", label: "Hearing check", minutes: 5 },
-  { key: "questionnaires", label: "How it affects you", minutes: 3 },
-  { key: "results", label: "Your results", minutes: 0 },
+  { key: "intake", minutes: 2 },
+  { key: "hearing", minutes: 5 },
+  { key: "questionnaires", minutes: 3 },
+  { key: "results", minutes: 0 },
 ];
 
+/**
+ * Comorbidity values are stored on the patient record in English — they are the
+ * vocabulary the clinical record, the ML feature vector and the exported report
+ * all share, and translating what gets *written* would fork the data by the
+ * language the patient happened to be using. Only the label is translated; the
+ * English string stays the value.
+ */
 const COMORBIDITY_OPTIONS = [
   "Hypertension", "Type 2 diabetes", "Migraine", "Anxiety disorder", "Depression",
   "Vertigo", "Neck pain", "Jaw pain / TMJ", "Hypothyroidism", "Head injury",
@@ -64,6 +72,7 @@ const COMORBIDITY_OPTIONS = [
 type HearingPhase = "calibration" | "audiometry";
 
 export default function Assessment() {
+  const { t } = useTranslation();
   const toast = useSession((s) => s.toast);
   const navigate = useNavigate();
 
@@ -153,7 +162,7 @@ export default function Assessment() {
       setHearingPhase(profile.data?.has_saved_calibration ? "calibration" : "calibration");
       markDone("intake", 1);
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not save your details.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.detailsFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -174,9 +183,9 @@ export default function Assessment() {
       });
       await saveModule({ device_profile: { ...saved, reused: true } }, ["calibration"]);
       setHearingPhase("audiometry");
-      toast("Using your saved headphone setup.", "ok");
+      toast(t("assessment.toast.savedSetup"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not load your saved setup.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.savedSetupFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -188,7 +197,7 @@ export default function Assessment() {
       await saveModule({ device_profile: result, save_calibration: true }, ["calibration"]);
       setHearingPhase("audiometry");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not save calibration.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.calibrationFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -198,10 +207,10 @@ export default function Assessment() {
     setSaving(true);
     try {
       await saveModule({ audiogram: result.audiogram }, ["audiometry"]);
-      if (!result.reliable) toast("Hearing test flagged for review — see the notes in your report.", "crit");
+      if (!result.reliable) toast(t("assessment.toast.audiometryFlagged"), "crit");
       markDone("hearing", 2);
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not save the hearing test.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.audiometryFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -230,7 +239,7 @@ export default function Assessment() {
         ["thi", "vas", "gad2", "phq2", "pss4", "sleep_screen", ...result.escalated]
       );
       if (result.deferred.length > 0) {
-        toast("Saved. The questionnaires you skipped are flagged for your clinician.", "info");
+        toast(t("assessment.toast.deferredFlagged"), "info");
       }
       setCompleted((prev) => new Set(prev).add("questionnaires"));
       // Offer the optional psychoacoustic battery rather than finalising straight
@@ -239,7 +248,7 @@ export default function Assessment() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       setFatal(error);
-      toast(error instanceof ApiError ? error.message : "Could not save your answers.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.answersFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -271,7 +280,7 @@ export default function Assessment() {
       await finalise();
     } catch (error) {
       setFatal(error);
-      toast(error instanceof ApiError ? error.message : "Could not save the tinnitus profile.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.matchFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -286,20 +295,20 @@ export default function Assessment() {
       setAnalysis(finalised.analysis);
       setOfferOptional(false);
       if (finalised.analysis.red_flags.requires_human_review) {
-        toast("Safety findings detected — your clinician has been alerted.", "crit");
+        toast(t("assessment.toast.redFlags"), "crit");
       } else {
-        toast("All done. Your therapy plan is ready.", "ok");
+        toast(t("assessment.toast.complete"), "ok");
       }
       markDone("questionnaires", 3);
     } catch (error) {
       setFatal(error);
-      toast(error instanceof ApiError ? error.message : "Could not finish the assessment.", "crit");
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.finaliseFailed"), "crit");
     } finally {
       setSaving(false);
     }
   }
 
-  if (profile.loading) return <Loading label="Loading your record" rows={4} />;
+  if (profile.loading) return <Loading label={t("assessment.loadingRecord")} rows={4} />;
   if (profile.error) return <ErrorState error={profile.error} retry={profile.reload} />;
 
   const totalMinutes = STEPS.reduce((sum, s) => sum + s.minutes, 0);
@@ -309,22 +318,23 @@ export default function Assessment() {
       <header className="stack stack-2">
         <div className="row row--between">
           <div className="stack stack-1">
-            <span className="label label--signal">Assessment</span>
-            <h1>Tinnitus assessment</h1>
+            <span className="label label--signal">{t("assessment.label")}</span>
+            <h1>{t("assessment.title")}</h1>
           </div>
           <div className="row row--tight">
-            {assessment && <Chip tone="ghost">record #{assessment.id}</Chip>}
-            {saving && <Chip tone="signal" live>saving</Chip>}
+            {assessment && <Chip tone="ghost">{t("assessment.recordNumber", { id: assessment.id })}</Chip>}
+            {saving && (
+              <Chip tone="signal" live>
+                {t("common.saving")}
+              </Chip>
+            )}
           </div>
         </div>
-        <p className="lead">
-          Three steps, about {totalMinutes} minutes. Everything saves as you go, so you can stop and come
-          back whenever you like.
-        </p>
+        <p className="lead">{t("assessment.lead", { minutes: totalMinutes })}</p>
       </header>
 
       <StepRail
-        steps={STEPS}
+        steps={STEPS.map((s) => ({ key: s.key, label: t(`assessment.steps.${s.key}`) }))}
         current={step}
         completed={completed}
         onJump={(i) => (i < step || completed.has(STEPS[i].key) ? setStep(i) : undefined)}
@@ -335,12 +345,18 @@ export default function Assessment() {
       {/* ==================================================== 0 · intake === */}
       {step === 0 && (
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "300px" }}>
-          <Panel title="Tell us about your tinnitus" bracketed>
+          <Panel title={t("assessment.intake.title")} bracketed>
             <div className="stack stack-5">
               <div className="stack stack-2">
-                <span className="label">What does it sound like?</span>
+                <span className="label">{t("assessment.intake.character")}</span>
+                {/* The stored value stays the English token — it feeds the
+                    clinical record and the model's feature vector — while the
+                    label the patient reads is translated. */}
                 <OptionGroup<string>
-                  options={CHARACTER_OPTIONS.map((c) => ({ value: c, label: c }))}
+                  options={CHARACTER_OPTIONS.map((c) => ({
+                    value: c,
+                    label: t(`assessment.character.${c}`, { defaultValue: c }),
+                  }))}
                   value={character}
                   onChange={setCharacter}
                   columns={3}
@@ -348,13 +364,13 @@ export default function Assessment() {
               </div>
 
               <div className="stack stack-2">
-                <span className="label">Where do you hear it?</span>
+                <span className="label">{t("assessment.intake.laterality")}</span>
                 <OptionGroup<"left" | "right" | "both" | "central">
                   options={[
-                    { value: "both", label: "Both ears" },
-                    { value: "left", label: "Left ear only" },
-                    { value: "right", label: "Right ear only" },
-                    { value: "central", label: "Inside my head" },
+                    { value: "both", label: t("assessment.intake.both") },
+                    { value: "left", label: t("assessment.intake.left") },
+                    { value: "right", label: t("assessment.intake.right") },
+                    { value: "central", label: t("assessment.intake.central") },
                   ]}
                   value={laterality}
                   onChange={setLaterality}
@@ -362,18 +378,14 @@ export default function Assessment() {
                 />
                 {(laterality === "left" || laterality === "right") && (
                   <Panel tone="info" tight>
-                    <p className="meta">
-                      A strictly one-sided percept is checked against your hearing thresholds. If the two
-                      ears differ by 15 dB or more, imaging is recommended to rule out a cause on that
-                      side — this is routine, and finding it early is the point.
-                    </p>
+                    <p className="meta">{t("assessment.intake.unilateralNote")}</p>
                   </Panel>
                 )}
               </div>
 
               <Field
-                label={`How long have you had it? — ${fmt.months(onsetMonths)}`}
-                hint="Tinnitus in the first year has the best chance of settling on its own."
+                label={t("assessment.intake.duration", { value: fmt.months(onsetMonths) })}
+                hint={t("assessment.intake.durationHint")}
               >
                 <input
                   className="fader"
@@ -386,17 +398,17 @@ export default function Assessment() {
               </Field>
 
               <div className="stack stack-2">
-                <span className="label">Does any of this apply?</span>
+                <span className="label">{t("assessment.intake.applies")}</span>
                 <div className="stack stack-2">
                   {(
                     [
-                      [pulsatile, setPulsatile, "It pulses in time with my heartbeat", "This changes the pathway — it needs a vascular assessment."],
-                      [somatic, setSomatic, "It changes if I clench my jaw or turn my neck", "Points to a somatic component, which physiotherapy or dental work can treat."],
-                      [hyperacusis, setHyperacusis, "Everyday sounds are uncomfortably loud", "Caps your therapy level and switches to a gentler protocol."],
-                      [hearingAids, setHearingAids, "I wear hearing aids", ""],
+                      [pulsatile, setPulsatile, "pulsatile", true],
+                      [somatic, setSomatic, "somatic", true],
+                      [hyperacusis, setHyperacusis, "hyperacusis", true],
+                      [hearingAids, setHearingAids, "hearingAids", false],
                     ] as const
-                  ).map(([value, setter, label, help], i) => (
-                    <label key={i} className="option" style={{ cursor: "pointer" }}>
+                  ).map(([value, setter, key, hasHelp]) => (
+                    <label key={key} className="option" style={{ cursor: "pointer" }}>
                       <input
                         type="checkbox"
                         checked={value as boolean}
@@ -404,8 +416,12 @@ export default function Assessment() {
                         style={{ accentColor: "var(--signal)", width: 16, height: 16 }}
                       />
                       <span style={{ minWidth: 0 }}>
-                        <span style={{ display: "block" }}>{label}</span>
-                        {help && <span className="meta" style={{ display: "block" }}>{help}</span>}
+                        <span style={{ display: "block" }}>{t(`assessment.intake.${key}`)}</span>
+                        {hasHelp && (
+                          <span className="meta" style={{ display: "block" }}>
+                            {t(`assessment.intake.${key}Help`)}
+                          </span>
+                        )}
                       </span>
                     </label>
                   ))}
@@ -413,8 +429,8 @@ export default function Assessment() {
               </div>
 
               <Field
-                label={`Years working around loud noise — ${noiseYears}`}
-                hint="Machinery, music, power tools, firearms, aviation. Leave at zero if none."
+                label={t("assessment.intake.noiseYears", { value: noiseYears })}
+                hint={t("assessment.intake.noiseYearsHint")}
               >
                 <input
                   className="fader fader--data"
@@ -426,7 +442,10 @@ export default function Assessment() {
                 />
               </Field>
 
-              <Disclosure summary="Medical history and medication (optional)" count={comorbidities.length}>
+              <Disclosure
+                summary={t("assessment.intake.historyDisclosure")}
+                count={comorbidities.length}
+              >
                 <div className="stack stack-3">
                   <div className="row row--tight">
                     {COMORBIDITY_OPTIONS.map((option) => (
@@ -441,16 +460,19 @@ export default function Assessment() {
                           )
                         }
                       >
-                        {option}
+                        {t(`assessment.comorbidity.${option}`, { defaultValue: option })}
                       </button>
                     ))}
                   </div>
-                  <Field label="Current medication" hint="Comma separated, with doses if you know them.">
+                  <Field
+                    label={t("assessment.intake.medication")}
+                    hint={t("assessment.intake.medicationHint")}
+                  >
                     <textarea
                       className="textarea"
                       value={medications}
                       onChange={(e) => setMedications(e.target.value)}
-                      placeholder="e.g. Amitriptyline 10 mg at night, Vitamin D"
+                      placeholder={t("assessment.intake.medicationPlaceholder")}
                     />
                   </Field>
                 </div>
@@ -464,38 +486,34 @@ export default function Assessment() {
                   style={{ accentColor: "var(--signal)", width: 16, height: 16 }}
                 />
                 <span style={{ minWidth: 0 }}>
-                  <span style={{ display: "block" }}>Allow my anonymised data to be used for research</span>
+                  <span style={{ display: "block" }}>{t("assessment.intake.consent")}</span>
                   <span className="meta" style={{ display: "block" }}>
-                    Optional, and it changes nothing about your care. Only de-identified values ever leave
-                    the platform.
+                    {t("assessment.intake.consentHelp")}
                   </span>
                 </span>
               </label>
 
               <div className="row row--end">
                 <button type="button" className="btn btn--primary btn--lg" onClick={submitIntake} disabled={saving}>
-                  Continue to the hearing check
+                  {t("assessment.intake.continue")}
                 </button>
               </div>
             </div>
           </Panel>
 
-          <Panel title="What happens" tight headPlain>
+          <Panel title={t("assessment.whatHappens.title")} tight headPlain>
             <ol className="stack stack-3" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-tiny)" }}>
               {STEPS.filter((s) => s.minutes > 0).map((s) => (
                 <li key={s.key}>
-                  <strong>{s.label}</strong>
+                  <strong>{t(`assessment.steps.${s.key}`)}</strong>
                   <span className="meta" style={{ display: "block" }}>
-                    about {s.minutes} min
+                    {t("assessment.whatHappens.about", { minutes: s.minutes })}
                   </span>
                 </li>
               ))}
             </ol>
             <hr className="rule" />
-            <p className="meta">
-              You will need headphones and a reasonably quiet room. There is an optional 5-minute
-              pitch-matching test at the end — we will explain it and you can decide then.
-            </p>
+            <p className="meta">{t("assessment.whatHappens.note")}</p>
           </Panel>
         </div>
       )}
@@ -505,29 +523,28 @@ export default function Assessment() {
         <div className="stack stack-5">
           <div className="row row--tight">
             <Chip tone={hearingPhase === "calibration" ? "signal" : "ok"} dot>
-              1 · Set up your headphones
+              {t("assessment.hearing.stepSetup")}
             </Chip>
             <Chip tone={hearingPhase === "audiometry" ? "signal" : "ghost"} dot>
-              2 · Hearing test
+              {t("assessment.hearing.stepTest")}
             </Chip>
           </div>
 
           {hearingPhase === "calibration" ? (
             <>
               {profile.data?.has_saved_calibration && (
-                <Panel tone="ok" title="You have done this before" bracketed>
+                <Panel tone="ok" title={t("assessment.hearing.savedTitle")} bracketed>
                   <div className="row row--between row--top">
-                    <p className="meta" style={{ maxWidth: "60ch" }}>
-                      We saved your headphone setup from last time
-                      {profile.data.saved_device_profile?.model
-                        ? ` (${profile.data.saved_device_profile.model})`
-                        : ""}
-                      . If you are using the same headphones at the same volume, you can skip straight to
-                      the test.
+                    <p className="meta" style={{ maxWidth: "44em" }}>
+                      {t("assessment.hearing.savedBody", {
+                        model: profile.data.saved_device_profile?.model
+                          ? ` (${profile.data.saved_device_profile.model})`
+                          : "",
+                      })}
                     </p>
                     <div className="row row--tight">
                       <button type="button" className="btn btn--primary" onClick={reuseCalibration} disabled={saving}>
-                        Use my saved setup
+                        {t("assessment.hearing.useSaved")}
                       </button>
                     </div>
                   </div>
@@ -555,40 +572,37 @@ export default function Assessment() {
       {/* -- optional psychoacoustics offer ---------------------------------- */}
       {step === 2 && offerOptional && !doingOptional && (
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "300px" }}>
-          <Panel title="One optional extra — 5 minutes" bracketed tone="signal">
+          <Panel title={t("assessment.optional.title")} bracketed tone="signal">
             <div className="stack stack-5">
               <p className="lead" style={{ fontSize: "var(--fs-body)" }}>
-                We can measure the actual pitch and loudness of your tinnitus by playing tones and asking
-                you to compare them.
+                {t("assessment.optional.lead")}
               </p>
 
               <div className="grid grid-2">
                 <Panel tone="sunken" tight>
                   <span className="label" style={{ color: "var(--ok-ink)" }}>
-                    What it gives you
+                    {t("assessment.optional.givesTitle")}
                   </span>
                   <ul className="stack stack-1" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)", marginTop: "var(--s2)" }}>
-                    <li>A therapy sound with a notch cut at <em>your</em> frequency</li>
-                    <li>A test of whether masking is likely to help you</li>
-                    <li>The number your clinician tracks the percept by</li>
+                    <li>
+                      <Trans i18nKey="assessment.optional.gives1" components={[<em key="0" />]} />
+                    </li>
+                    <li>{t("assessment.optional.gives2")}</li>
+                    <li>{t("assessment.optional.gives3")}</li>
                   </ul>
                 </Panel>
                 <Panel tone="sunken" tight>
-                  <span className="label">If you skip it</span>
+                  <span className="label">{t("assessment.optional.skipTitle")}</span>
                   <ul className="stack stack-1" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)", marginTop: "var(--s2)" }}>
-                    <li>You still get a full assessment and a therapy plan</li>
-                    <li>Your plan uses broadband sound instead of a notch</li>
-                    <li>You can do this any time later</li>
+                    <li>{t("assessment.optional.skip1")}</li>
+                    <li>{t("assessment.optional.skip2")}</li>
+                    <li>{t("assessment.optional.skip3")}</li>
                   </ul>
                 </Panel>
               </div>
 
               <Panel tone="info" tight>
-                <p className="meta">
-                  This is genuinely optional. Clinical guidelines do not require pitch and loudness
-                  matching for an initial tinnitus assessment — it is offered because it is the only thing
-                  that makes a targeted notch possible, not because your assessment is incomplete without it.
-                </p>
+                <p className="meta">{t("assessment.optional.note")}</p>
               </Panel>
 
               <div className="row">
@@ -600,26 +614,19 @@ export default function Assessment() {
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
                 >
-                  Yes, measure my tinnitus (5 min)
+                  {t("assessment.optional.accept")}
                 </button>
                 <button type="button" className="btn btn--lg" onClick={finalise} disabled={saving}>
-                  Skip — show my results
+                  {t("assessment.optional.decline")}
                 </button>
               </div>
             </div>
           </Panel>
 
-          <Panel title="Why it is optional" tight headPlain>
-            <p className="meta">
-              The AAO-HNSF clinical practice guideline for tinnitus states that routine psychoacoustic
-              testing is not required for initial assessment. Most services perform it selectively, when it
-              will change management.
-            </p>
+          <Panel title={t("assessment.optional.whyTitle")} tight headPlain>
+            <p className="meta">{t("assessment.optional.why1")}</p>
             <hr className="rule" />
-            <p className="meta">
-              Your assessment already contains everything guidelines require: history, hearing thresholds,
-              and a validated handicap measure.
-            </p>
+            <p className="meta">{t("assessment.optional.why2")}</p>
           </Panel>
         </div>
       )}
@@ -654,8 +661,9 @@ function ReviewStep({
   analysis: Analysis | null;
   onGoToTherapy(): void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  if (!assessment || !analysis) return <Loading label="Working out your results" />;
+  if (!assessment || !analysis) return <Loading label={t("assessment.workingOutResults")} />;
 
   const tri = analysis.derived?.tri ?? {};
   const outputs = analysis.prediction?.outputs ?? {};
@@ -667,7 +675,7 @@ function ReviewStep({
       {flags.length > 0 && (
         <Panel
           tone={analysis.red_flags.highest_urgency === "routine" ? "info" : "crit"}
-          title="Please read this first"
+          title={t("assessment.review.readFirst")}
           aside={<UrgencyChip urgency={analysis.red_flags.highest_urgency} />}
           bracketed
         >
@@ -682,7 +690,7 @@ function ReviewStep({
                 <p style={{ fontSize: "var(--fs-small)" }}>{flag.action}</p>
               </div>
             ))}
-            <p className="meta">Your clinician has been alerted automatically.</p>
+            <p className="meta">{t("assessment.review.clinicianAlerted")}</p>
           </div>
         </Panel>
       )}
@@ -690,7 +698,7 @@ function ReviewStep({
       <div className="grid grid-4">
         <Panel tight>
           <Readout
-            label="Tinnitus handicap"
+            label={t("assessment.review.handicap")}
             value={assessment.thi_score}
             unit="/ 100"
             size="md"
@@ -700,35 +708,35 @@ function ReviewStep({
         </Panel>
         <Panel tight>
           <Readout
-            label="Your pitch"
-            value={assessment.pitch_match_hz ? fmt.hz(assessment.pitch_match_hz) : "not measured"}
+            label={t("assessment.review.yourPitch")}
+            value={assessment.pitch_match_hz ? fmt.hz(assessment.pitch_match_hz) : t("common.notMeasured")}
             unit={assessment.pitch_match_hz ? "Hz" : ""}
             size="md"
             tone="data"
-            note={assessment.pitch_match_hz ? "matched" : "optional test skipped"}
+            note={t(assessment.pitch_match_hz ? "assessment.review.matched" : "assessment.review.optionalSkipped")}
           />
         </Panel>
         <Panel tight>
           <Readout
-            label="Hearing"
+            label={t("assessment.review.hearing")}
             value={assessment.hearing_grade ?? "—"}
             size="sm"
-            note={`better ear ${fmt.db(analysis.audiogram?.better_ear_pta)} dB HL`}
+            note={t("assessment.review.betterEar", { value: fmt.db(analysis.audiogram?.better_ear_pta) })}
           />
         </Panel>
         <Panel tight>
           <Readout
-            label="Sleep"
+            label={t("assessment.review.sleep")}
             value={assessment.psqi_score ?? assessment.sleep_screen_score ?? "—"}
             unit={assessment.psqi_score !== null ? "/ 21" : "/ 3"}
             size="sm"
-            note={assessment.psqi_grade || "screening question only"}
+            note={assessment.psqi_grade || t("assessment.review.screeningOnly")}
           />
         </Panel>
       </div>
 
       {escalations.length > 0 && (
-        <Panel tone="info" title="Extra questions you were asked, and why" tight>
+        <Panel tone="info" title={t("assessment.review.escalationsTitle")} tight>
           <div className="stack stack-2">
             {escalations.map((e: any) => (
               <div key={e.instrument} className="row row--tight">
@@ -742,7 +750,7 @@ function ReviewStep({
 
       <div className="grid grid-sidebar" style={{ ["--aside" as string]: "340px" }}>
         <div className="stack stack-5">
-          <Panel title="Your hearing" headPlain>
+          <Panel title={t("assessment.review.yourHearing")} headPlain>
             <Audiogram audiogram={assessment.audiogram} pitchHz={assessment.pitch_match_hz} height={320} />
             {(analysis as any).audiometry_plan && (
               <p className="meta" style={{ marginTop: "var(--s3)" }}>
@@ -751,7 +759,7 @@ function ReviewStep({
             )}
           </Panel>
 
-          <Panel title="What we found" headPlain>
+          <Panel title={t("assessment.review.whatWeFound")} headPlain>
             <div className="stack stack-2">
               <p className="lead" style={{ fontSize: "var(--fs-body)" }}>
                 {analysis.summary.headline}
@@ -765,29 +773,29 @@ function ReviewStep({
           </Panel>
 
           {analysis.prediction && (
-            <Panel title="What to expect" headPlain>
+            <Panel title={t("assessment.review.whatToExpect")} headPlain>
               <div className="stack stack-4">
                 <div className="grid grid-3">
                   <Readout
-                    label="Risk of worsening"
+                    label={t("assessment.review.worseningRisk")}
                     value={fmt.pct(outputs.worsening_risk, 0)}
                     size="sm"
                     tone={(outputs.worsening_risk ?? 0) >= 0.5 ? "crit" : (outputs.worsening_risk ?? 0) >= 0.25 ? "warn" : "ok"}
-                    note="next 6 months"
+                    note={t("assessment.review.nextSixMonths")}
                   />
                   <Readout
-                    label="Therapy should help"
+                    label={t("assessment.review.therapyHelps")}
                     value={fmt.pct(outputs.therapy_response, 0)}
                     size="sm"
                     tone={(outputs.therapy_response ?? 0) >= 0.5 ? "ok" : "warn"}
-                    note="likelihood"
+                    note={t("assessment.review.likelihood")}
                   />
                   <Readout
-                    label="Projected handicap"
+                    label={t("assessment.review.projectedHandicap")}
                     value={fmt.int(outputs.thi_6mo)}
                     unit="/ 100"
                     size="sm"
-                    note="in 6 months"
+                    note={t("assessment.review.inSixMonths")}
                   />
                 </div>
                 {analysis.prediction.narratives?.worsening_risk && (
@@ -799,7 +807,7 @@ function ReviewStep({
         </div>
 
         <div className="stack stack-5">
-          <Panel title="Reactivity index" headPlain tight>
+          <Panel title={t("assessment.review.reactivity")} headPlain tight>
             <div className="center stack stack-3">
               <RadialGauge
                 value={tri.score ?? null}
@@ -812,7 +820,7 @@ function ReviewStep({
           </Panel>
 
           {assessment.pitch_match_hz && (
-            <Panel title="Your signature" headPlain tight>
+            <Panel title={t("assessment.review.signature")} headPlain tight>
               <div className="center">
                 <Fingerprint
                   signature={analysis.derived?.spectral_signature}
@@ -824,21 +832,21 @@ function ReviewStep({
           )}
 
           {analysis.therapy && (
-            <Panel title="Your plan is ready" tone="signal" tight>
+            <Panel title={t("assessment.review.planReady")} tone="signal" tight>
               <div className="stack stack-3">
                 <Readout
-                  label="Daily target"
+                  label={t("assessment.review.dailyTarget")}
                   value={analysis.therapy.daily_minutes_target}
                   unit="min"
                   size="sm"
                   tone="signal"
-                  note={`${analysis.therapy.program.length} sound blocks`}
+                  note={t("assessment.review.soundBlocks", { count: analysis.therapy.program.length })}
                 />
                 <button type="button" className="btn btn--primary btn--block" onClick={onGoToTherapy}>
-                  Start your therapy →
+                  {t("assessment.review.startTherapy")}
                 </button>
                 <button type="button" className="btn btn--ghost btn--block btn--sm" onClick={() => navigate("/results")}>
-                  See the full report
+                  {t("assessment.review.seeFullReport")}
                 </button>
               </div>
             </Panel>

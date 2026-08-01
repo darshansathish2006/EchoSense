@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { engine, type Ear as AudioEar } from "../../audio/engine";
 import {
   BANDWIDTH_OPTIONS,
@@ -51,13 +52,7 @@ export interface MatchResult {
   ri_trace: RiSample[];
 }
 
-const SUBSTEPS = [
-  { key: "character", label: "Type of sound" },
-  { key: "pitch", label: "Pitch match" },
-  { key: "loudness", label: "Loudness" },
-  { key: "limits", label: "Comfort & masking" },
-  { key: "ri", label: "Quiet test" },
-];
+const SUBSTEP_KEYS = ["character", "pitch", "loudness", "limits", "ri"];
 
 /** Interpolate the audiometric threshold at an arbitrary frequency. */
 function thresholdAt(audiogram: Record<string, Record<string, number>>, ear: string, hz: number): number | null {
@@ -92,6 +87,7 @@ export default function TinnitusMatch({
   onComplete(result: MatchResult): void;
   onSkip?(): void;
 }) {
+  const { t } = useTranslation();
   const [step, setStep] = useState(0);
   const [done, setDone] = useState<Set<string>>(new Set());
 
@@ -274,33 +270,44 @@ export default function TinnitusMatch({
 
   return (
     <div className="stack stack-5">
-      <StepRail steps={SUBSTEPS} current={step} completed={done} onJump={(i) => setStep(i)} />
+      <StepRail
+        steps={SUBSTEP_KEYS.map((key) => ({ key, label: t(`match.steps.${key}`) }))}
+        current={step}
+        completed={done}
+        onJump={(i) => setStep(i)}
+      />
 
       {/* ================================================== 1 · character === */}
       {step === 0 && (
-        <Panel title="Does your tinnitus have a clear pitch?" bracketed>
+        <Panel title={t("match.characterTitle")} bracketed>
           <div className="stack stack-5">
             {character && (
               <p className="meta">
-                You told us it sounds like <strong>{character.toLowerCase()}</strong>. One more question
-                before we start playing tones.
+                {/* No `toLowerCase()`. Tamil and Devanagari have no letter case,
+                    so it was a no-op there, and it mangled the translated
+                    character name in English-derived transliterations. */}
+                <Trans
+                  i18nKey="match.youSaid"
+                  components={[<strong key="0" />]}
+                  values={{ character: t(`assessment.character.${character}`, { defaultValue: character }) }}
+                />
               </p>
             )}
 
             <div className="stack stack-2">
-              <span className="label">Which is closest?</span>
+              <span className="label">{t("match.whichClosest")}</span>
               <OptionGroup<"tonal" | "narrowband" | "broadband">
-                options={BANDWIDTH_OPTIONS}
+                options={BANDWIDTH_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: t(`procedures.bandwidth.${option.value}`),
+                  help: t(`procedures.bandwidth.${option.value}Help`),
+                }))}
                 value={bandwidth}
                 onChange={setBandwidth}
               />
               {bandwidth === "broadband" && (
                 <Panel tone="info" tight>
-                  <p className="meta">
-                    A percept with no identifiable pitch cannot be matched to a frequency, and a notch has nothing
-                    to be placed on. You can skip pitch matching — the therapy engine will prescribe broadband
-                    enrichment instead, which is the correct approach for this presentation.
-                  </p>
+                  <p className="meta">{t("match.broadbandNote")}</p>
                 </Panel>
               )}
             </div>
@@ -308,13 +315,13 @@ export default function TinnitusMatch({
             <div className="row row--between">
               {onSkip ? (
                 <button type="button" className="btn btn--ghost btn--sm" onClick={onSkip}>
-                  Skip this — show my results
+                  {t("match.skipShowResults")}
                 </button>
               ) : (
                 <span />
               )}
               <button type="button" className="btn btn--primary" onClick={() => advance("character", 1)}>
-                Continue to pitch matching
+                {t("match.continueToPitch")}
               </button>
             </div>
           </div>
@@ -324,13 +331,11 @@ export default function TinnitusMatch({
       {/* ===================================================== 2 · pitch === */}
       {step === 1 && (
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "290px" }}>
-          <Panel title="Pitch matching" bracketed>
+          <Panel title={t("match.pitchTitle")} bracketed>
             {pitchPhase === "bracketing" && (
               <div className="stack stack-5">
-                <p style={{ fontSize: "var(--fs-small)", maxWidth: "62ch" }}>
-                  You will hear two tones. Play each as many times as you like, then choose the one that is{" "}
-                  <strong>closer to your tinnitus</strong>. Neither will match exactly — just pick the nearer one.
-                  The search narrows automatically.
+                <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+                  <Trans i18nKey="match.bracketLead" components={[<strong key="0" />]} />
                 </p>
 
                 <div className="grid grid-2">
@@ -342,21 +347,22 @@ export default function TinnitusMatch({
                   ).map((option) => (
                     <Panel key={option.key} tone="sunken" tight>
                       <div className="stack stack-3 center">
-                        <span className="label">Tone {option.key}</span>
+                        <span className="label">{t("match.tone", { key: option.key })}</span>
                         <Readout label="" value={fmt.hz(option.hz)} unit="Hz" size="md" tone="data" />
                         <button
                           type="button"
                           className="btn btn--block"
                           onClick={() => playProbe(option.hz, probeLevel)}
                         >
-                          <IconPlay size={15} />Play
+                          <IconPlay size={15} />
+                          {t("match.play")}
                         </button>
                         <button
                           type="button"
                           className="btn btn--primary btn--block"
                           onClick={() => choose(option.hz)}
                         >
-                          Closer to mine
+                          {t("match.closerToMine")}
                         </button>
                       </div>
                     </Panel>
@@ -365,10 +371,14 @@ export default function TinnitusMatch({
 
                 <div className="row row--between">
                   <span className="meta">
-                    Trial {pair.step + 1} · bracket {fmt.hz(pair.aHz)}–{fmt.hz(pair.bHz)} Hz
+                    {t("match.trialInfo", {
+                      trial: pair.step + 1,
+                      low: fmt.hz(pair.aHz),
+                      high: fmt.hz(pair.bHz),
+                    })}
                   </span>
                   <button type="button" className="btn btn--sm btn--ghost" onClick={skipPitch}>
-                    I cannot match it — skip
+                    {t("match.cannotMatch")}
                   </button>
                 </div>
               </div>
@@ -377,12 +387,8 @@ export default function TinnitusMatch({
             {pitchPhase === "retest" && retestPair && (
               <div className="stack stack-5">
                 <Panel tone="info" tight>
-                  <span className="label">Reliability check</span>
-                  <p className="meta" style={{ marginTop: "var(--s1)" }}>
-                    Here is the very first pair again. Choose the one closer to your tinnitus — there is no right
-                    answer, we are only checking that the same question gets the same answer. If it does not, a
-                    therapy notch will not be placed on this match.
-                  </p>
+                  <span className="label">{t("match.reliabilityCheck")}</span>
+                  <p className="meta" style={{ marginTop: "var(--s1)" }}>{t("match.reliabilityBody")}</p>
                 </Panel>
 
                 <div className="grid grid-2">
@@ -394,17 +400,18 @@ export default function TinnitusMatch({
                   ).map((option) => (
                     <Panel key={option.key} tone="sunken" tight>
                       <div className="stack stack-3 center">
-                        <span className="label">Tone {option.key}</span>
+                        <span className="label">{t("match.tone", { key: option.key })}</span>
                         <Readout label="" value={fmt.hz(option.hz)} unit="Hz" size="md" tone="data" />
                         <button type="button" className="btn btn--block" onClick={() => playProbe(option.hz, probeLevel)}>
-                          <IconPlay size={15} />Play
+                          <IconPlay size={15} />
+                          {t("match.play")}
                         </button>
                         <button
                           type="button"
                           className="btn btn--primary btn--block"
                           onClick={() => recordRetest(option.hz)}
                         >
-                          Closer to mine
+                          {t("match.closerToMine")}
                         </button>
                       </div>
                     </Panel>
@@ -417,33 +424,39 @@ export default function TinnitusMatch({
               <div className="stack stack-5">
                 {retestAgreed !== null && (
                   <Panel tone={retestAgreed ? "ok" : "crit"} tight>
-                    <span className="label">Retest {retestAgreed ? "passed" : "failed"}</span>
+                    <span className="label">
+                      {t(retestAgreed ? "match.retestPassed" : "match.retestFailed")}
+                    </span>
                     <p className="meta" style={{ marginTop: "var(--s1)" }}>
-                      {retestAgreed
-                        ? "The repeated comparison produced the same answer — the match is reproducible."
-                        : "The repeated comparison produced a different answer. The match is recorded but flagged as not reproducible, and the therapy engine will withhold the notch."}
+                      {t(retestAgreed ? "match.retestPassedBody" : "match.retestFailedBody")}
                     </p>
                   </Panel>
                 )}
                 <Panel tone="info" tight>
-                  <span className="label">Octave confirmation</span>
-                  <p className="meta" style={{ marginTop: "var(--s1)" }}>
-                    This step exists because octave confusion is extremely common — patients often match a tone
-                    one octave above or below their real percept. Compare all three and choose the true match.
-                  </p>
+                  <span className="label">{t("match.octaveTitle")}</span>
+                  <p className="meta" style={{ marginTop: "var(--s1)" }}>{t("match.octaveBody")}</p>
                 </Panel>
 
                 <div className="grid grid-3">
                   {octaveCandidates.map((hz, i) => (
                     <Panel key={hz} tone="sunken" tight>
                       <div className="stack stack-3 center">
-                        <span className="label">{i === 0 ? "One octave lower" : i === 1 ? "Bracketed match" : "One octave higher"}</span>
+                        <span className="label">
+                          {t(
+                            i === 0
+                              ? "match.octaveLower"
+                              : i === 1
+                                ? "match.octaveBracketed"
+                                : "match.octaveHigher"
+                          )}
+                        </span>
                         <Readout label="" value={fmt.hz(hz)} unit="Hz" size="sm" tone="data" />
                         <button type="button" className="btn btn--sm btn--block" onClick={() => playProbe(hz, probeLevel)}>
-                          <IconPlay size={15} />Play
+                          <IconPlay size={15} />
+                          {t("match.play")}
                         </button>
                         <button type="button" className="btn btn--primary btn--sm btn--block" onClick={() => confirmOctave(hz)}>
-                          This one
+                          {t("match.thisOne")}
                         </button>
                       </div>
                     </Panel>
@@ -455,16 +468,22 @@ export default function TinnitusMatch({
             {pitchResult && (
               <div className="stack stack-4">
                 <div className="row" style={{ gap: "var(--s8)" }}>
-                  <Readout label="Matched pitch" value={fmt.hz(pitchResult.hz)} unit="Hz" size="lg" tone="signal" />
                   <Readout
-                    label="Confidence"
+                    label={t("match.matchedPitch")}
+                    value={fmt.hz(pitchResult.hz)}
+                    unit="Hz"
+                    size="lg"
+                    tone="signal"
+                  />
+                  <Readout
+                    label={t("match.confidence")}
                     value={Math.round(pitchResult.confidence * 100)}
                     unit="%"
                     size="md"
                     tone={pitchResult.confidence >= 0.75 ? "ok" : pitchResult.confidence >= 0.5 ? "warn" : "crit"}
                   />
                   <Readout
-                    label="Threshold there"
+                    label={t("match.thresholdThere")}
                     value={thresholdDbHl === null ? "—" : Math.round(thresholdDbHl)}
                     unit="dB HL"
                     size="md"
@@ -474,9 +493,7 @@ export default function TinnitusMatch({
                 {pitchResult.octaveConfusion && (
                   <Panel tone="warn" tight>
                     <p className="meta">
-                      <strong>Octave confusion detected and corrected.</strong> The bracketing search converged one
-                      octave away from the tone you confirmed. This is recorded so the clinician knows the initial
-                      match was unstable.
+                      <Trans i18nKey="match.octaveCorrected" components={[<strong key="0" />]} />
                     </p>
                   </Panel>
                 )}
@@ -489,27 +506,26 @@ export default function TinnitusMatch({
                     className="btn btn--sm btn--ghost"
                     onClick={restartPitch}
                   >
-                    Redo pitch match
+                    {t("match.redoPitch")}
                   </button>
                   <button type="button" className="btn btn--primary" onClick={() => advance("pitch", 2)}>
-                    Continue to loudness
+                    {t("match.continueToLoudness")}
                   </button>
                 </div>
               </div>
             )}
           </Panel>
 
-          <Panel title="How this works" tight headPlain>
+          <Panel title={t("match.howThisWorks")} tight headPlain>
             <div className="stack stack-3">
               <p className="meta">
-                Naming a frequency is almost impossible. Judging which of two tones is <em>closer</em> is
-                reliable, so the search only ever asks that and halves the bracket each round.
+                <Trans i18nKey="match.howThisWorksBody" components={[<em key="0" />]} />
               </p>
               <div className="tickrule" />
               <div className="stack stack-1">
-                <span className="label">Search trace</span>
+                <span className="label">{t("match.searchTrace")}</span>
                 {matcher.current.trace.length === 0 ? (
-                  <span className="meta dim">No trials yet</span>
+                  <span className="meta dim">{t("match.noTrials")}</span>
                 ) : (
                   matcher.current.trace.map((t) => (
                     <div key={t.step} className="row row--between mono" style={{ fontSize: "var(--fs-micro)" }}>
@@ -529,75 +545,72 @@ export default function TinnitusMatch({
 
       {/* ================================================== 3 · loudness === */}
       {step === 2 && (
-        <Panel title="Loudness matching" bracketed>
+        <Panel title={t("match.loudnessTitle")} bracketed>
           {!pitchHz ? (
             <div className="stack stack-3">
-              <p className="meta">
-                Loudness matching needs a matched frequency. Since pitch matching was skipped, this measurement
-                is skipped too.
-              </p>
+              <p className="meta">{t("match.needsPitch")}</p>
               <div className="row row--end">
                 <button type="button" className="btn btn--primary" onClick={() => advance("loudness", 3)}>
-                  Continue
+                  {t("common.continue")}
                 </button>
               </div>
             </div>
           ) : (
             <div className="grid grid-sidebar" style={{ ["--aside" as string]: "260px" }}>
               <div className="stack stack-5">
-                <p style={{ fontSize: "var(--fs-small)", maxWidth: "62ch" }}>
-                  A tone at your matched pitch of <strong>{fmt.hzFull(pitchHz)}</strong> will play. Adjust the
-                  level until it is <strong>exactly as loud as your tinnitus</strong> — not louder, not quieter.
+                <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+                  <Trans
+                    i18nKey="match.loudnessLead"
+                    components={[<strong key="0" />, <strong key="1" />]}
+                    values={{ freq: fmt.hzFull(pitchHz) }}
+                  />
                 </p>
 
                 <Fader
-                  label="Tone level"
+                  label={t("match.toneLevel")}
                   value={loudnessDbHl}
                   min={-10}
                   max={Math.min(90, engine.maxReachableHl(pitchHz))}
                   step={1}
                   unit="dB HL"
                   onChange={setLoudnessDbHl}
-                  lowLabel="quieter"
-                  highLabel="louder"
+                  lowLabel={t("match.quieter")}
+                  highLabel={t("match.louder")}
                 />
 
                 <div className="row">
                   <button type="button" className="btn btn--primary" onClick={() => playProbe(pitchHz, loudnessDbHl, 2200)}>
-                    <IconPlay size={15} />Play at this level
+                    <IconPlay size={15} />
+                    {t("match.playAtLevel")}
                   </button>
                   <button type="button" className="btn btn--ghost" onClick={stopSound}>
-                    <IconStop size={15} />Stop
+                    <IconStop size={15} />
+                    {t("match.stop")}
                   </button>
                 </div>
 
                 <Panel tone="sunken" tight>
-                  <p className="meta">
-                    Most people are surprised here: tinnitus is usually only a few decibels above threshold even
-                    when it feels overwhelming. That gap between measured loudness and experienced intrusiveness
-                    is the single most important thing this assessment demonstrates — and it is why treatment
-                    targets the distress rather than the volume.
-                  </p>
+                  <p className="meta">{t("match.loudnessInsight")}</p>
                 </Panel>
 
                 <div className="row row--end">
                   <button type="button" className="btn btn--primary" onClick={() => advance("loudness", 3)}>
-                    Continue to masking
+                    {t("match.continueToMasking")}
                   </button>
                 </div>
               </div>
 
               <div className="stack stack-4">
-                <Readout label="Absolute level" value={loudnessDbHl} unit="dB HL" size="md" />
+                <Readout label={t("match.absoluteLevel")} value={loudnessDbHl} unit="dB HL" size="md" />
                 <Readout
-                  label="Sensation level"
+                  label={t("match.sensationLevel")}
                   value={loudnessSl === null ? "—" : loudnessSl.toFixed(1)}
                   unit="dB SL"
                   size="lg"
                   tone="signal"
-                  note="above your own threshold"
+                  note={t("match.aboveThreshold")}
                 />
-                <p className="meta">{interpretLoudnessMatch(loudnessSl)}</p>
+                <p className="meta">{t(interpretLoudnessMatch(loudnessSl))}</p>
               </div>
             </div>
           )}
@@ -607,13 +620,11 @@ export default function TinnitusMatch({
       {/* ============================================ 4 · limits & masking === */}
       {step === 3 && (
         <div className="stack stack-5">
-          <Panel title="Loudness discomfort level" bracketed>
+          <Panel title={t("match.ldlTitle")} bracketed>
             <div className="grid grid-sidebar" style={{ ["--aside" as string]: "260px" }}>
               <div className="stack stack-4">
-                <p style={{ fontSize: "var(--fs-small)", maxWidth: "62ch" }}>
-                  This sets a safety ceiling for your therapy. Raise the level until the sound becomes{" "}
-                  <strong>uncomfortably loud</strong> — not painful. Stop as soon as you would want to turn it
-                  down. Your therapy will be capped 20 dB below whatever you record here.
+                <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+                  <Trans i18nKey="match.ldlLead" components={[<strong key="0" />]} />
                 </p>
 
                 <div className="btn-group">
@@ -625,13 +636,15 @@ export default function TinnitusMatch({
                       aria-pressed={ldlEar === ear}
                       onClick={() => setLdlEar(ear)}
                     >
-                      {ear} ear
+                      {t(ear === "left" ? "match.leftEar" : "match.rightEar")}
                     </button>
                   ))}
                 </div>
 
                 <Fader
-                  label={`Level (${ldlEar} ear)`}
+                  label={t("match.levelForEar", {
+                    ear: t(ldlEar === "left" ? "match.leftEar" : "match.rightEar"),
+                  })}
                   value={ldlProbe}
                   min={40}
                   max={Math.min(100, engine.maxReachableHl(1000))}
@@ -652,28 +665,29 @@ export default function TinnitusMatch({
                       engine.playTone({ freq: 1000, dbHL: ldlProbe, ear: ldlEar, durationMs: 1200, rampMs: 40 });
                     }}
                   >
-                    <IconPlay size={15} />Play 1 kHz
+                    <IconPlay size={15} />
+                    {t("match.play1k")}
                   </button>
                   <button
                     type="button"
                     className="btn btn--primary"
                     onClick={() => setLdl((prev) => ({ ...prev, [ldlEar]: ldlProbe }))}
                   >
-                    This is uncomfortably loud
+                    {t("match.uncomfortablyLoud")}
                   </button>
                 </div>
               </div>
 
               <div className="stack stack-3">
                 <Readout
-                  label="LDL right"
+                  label={t("match.ldlRight")}
                   value={ldl.right ?? "—"}
                   unit="dB HL"
                   size="sm"
                   tone={ldl.right !== null && ldl.right < 80 ? "warn" : undefined}
                 />
                 <Readout
-                  label="LDL left"
+                  label={t("match.ldlLeft")}
                   value={ldl.left ?? "—"}
                   unit="dB HL"
                   size="sm"
@@ -681,31 +695,27 @@ export default function TinnitusMatch({
                 />
                 {(ldl.left !== null && ldl.left < 80) || (ldl.right !== null && ldl.right < 80) ? (
                   <Panel tone="warn" tight>
-                    <p className="meta">
-                      A discomfort level below 80 dB HL indicates reduced sound tolerance. The therapy engine will
-                      switch to a graded desensitisation protocol and cap output accordingly.
-                    </p>
+                    <p className="meta">{t("match.ldlReduced")}</p>
                   </Panel>
                 ) : (
-                  <p className="meta dim">Optional but recommended — it sets the hard output cap on your therapy.</p>
+                  <p className="meta dim">{t("match.ldlOptional")}</p>
                 )}
               </div>
             </div>
           </Panel>
 
-          <Panel title="Minimum masking level" bracketed>
+          <Panel title={t("match.mmlTitle")} bracketed>
             {!pitchHz ? (
-              <p className="meta">Requires a matched frequency — skipped.</p>
+              <p className="meta">{t("match.requiresPitch")}</p>
             ) : (
               <div className="grid grid-sidebar" style={{ ["--aside" as string]: "260px" }}>
                 <div className="stack stack-4">
-                  <p style={{ fontSize: "var(--fs-small)", maxWidth: "62ch" }}>
-                    Now a band of noise around your tinnitus frequency. Start low and raise it until your
-                    tinnitus is <strong>just covered</strong> — the moment you can no longer hear it. Then stop.
+                  <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+                    <Trans i18nKey="match.mmlLead" components={[<strong key="0" />]} />
                   </p>
 
                   <Fader
-                    label="Masker level"
+                    label={t("match.maskerLevel")}
                     value={mmlDbHl}
                     min={-5}
                     max={Math.min(95, engine.maxReachableHl(pitchHz))}
@@ -716,8 +726,8 @@ export default function TinnitusMatch({
                       handleRef.current?.setLevelDb(engine.hlToDbfs(value, pitchHz), 0.1);
                     }}
                     tone="data"
-                    lowLabel="inaudible"
-                    highLabel="loud"
+                    lowLabel={t("match.inaudible")}
+                    highLabel={t("match.loud")}
                   />
 
                   <div className="row">
@@ -736,23 +746,25 @@ export default function TinnitusMatch({
                         });
                       }}
                     >
-                      <IconPlay size={15} />Start masker
+                      <IconPlay size={15} />
+                      {t("match.startMasker")}
                     </button>
                     <button type="button" className="btn btn--ghost" onClick={stopSound}>
-                      <IconStop size={15} />Stop
+                      <IconStop size={15} />
+                      {t("match.stop")}
                     </button>
                   </div>
                 </div>
 
                 <div className="stack stack-3">
                   <Readout
-                    label="Minimum masking level"
+                    label={t("match.mmlTitle")}
                     value={mmlSl === null ? "—" : mmlSl.toFixed(1)}
                     unit="dB SL"
                     size="lg"
                     tone="data"
                   />
-                  <p className="meta">{interpretMml(mmlSl)}</p>
+                  <p className="meta">{t(interpretMml(mmlSl))}</p>
                 </div>
               </div>
             )}
@@ -760,7 +772,7 @@ export default function TinnitusMatch({
             <hr className="rule" />
             <div className="row row--end">
               <button type="button" className="btn btn--primary" onClick={() => advance("limits", 4)}>
-                Continue to residual inhibition
+                {t("match.continueToRi")}
               </button>
             </div>
           </Panel>
@@ -770,13 +782,13 @@ export default function TinnitusMatch({
       {/* =========================================== 5 · residual inhibition */}
       {step === 4 && (
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "320px" }}>
-          <Panel title="Residual inhibition" bracketed>
+          <Panel title={t("match.riTitle")} bracketed>
             {!pitchHz ? (
               <div className="stack stack-3">
-                <p className="meta">Requires a matched frequency — skipped.</p>
+                <p className="meta">{t("match.requiresPitch")}</p>
                 <div className="row row--end">
                   <button type="button" className="btn btn--primary" onClick={finish}>
-                    Finish characterisation
+                    {t("match.finishCharacterisation")}
                   </button>
                 </div>
               </div>
@@ -784,20 +796,14 @@ export default function TinnitusMatch({
               <div className="stack stack-5">
                 {riPhase === "idle" && (
                   <>
-                    <p style={{ fontSize: "var(--fs-small)", maxWidth: "62ch" }}>
-                      A masker will play for <strong>45 seconds</strong>. When it stops, many people find their
-                      tinnitus is briefly quieter — or gone. We will ask you to rate it several times as it comes
-                      back.
+                    <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>
+                      <Trans i18nKey="match.riLead" components={[<strong key="0" />]} />
                     </p>
                     <Panel tone="sunken" tight>
-                      <p className="meta">
-                        This is the most informative single measurement in the whole battery. A strong response
-                        predicts that masking-based therapy will help you; no response means habituation and CBT
-                        should lead instead. It changes the prescription.
-                      </p>
+                      <p className="meta">{t("match.riWhy")}</p>
                     </Panel>
                     <button type="button" className="btn btn--primary btn--lg" onClick={startRi}>
-                      Start the 45-second masker
+                      {t("match.startRi")}
                     </button>
                   </>
                 )}
@@ -805,10 +811,16 @@ export default function TinnitusMatch({
                 {riPhase === "masking" && (
                   <div className="center stack stack-4" style={{ paddingBlock: "var(--s8)" }}>
                     <Chip tone="signal" live>
-                      masker playing
+                      {t("match.maskerPlaying")}
                     </Chip>
-                    <Readout label="Time remaining" value={maskCountdown} unit="s" size="lg" tone="signal" />
-                    <p className="meta">Listen normally. Do not remove your headphones.</p>
+                    <Readout
+                      label={t("match.timeRemaining")}
+                      value={maskCountdown}
+                      unit="s"
+                      size="lg"
+                      tone="signal"
+                    />
+                    <p className="meta">{t("match.listenNormally")}</p>
                     <button
                       type="button"
                       className="btn btn--sm btn--ghost"
@@ -818,7 +830,7 @@ export default function TinnitusMatch({
                         setRiPhase("idle");
                       }}
                     >
-                      Stop — this is uncomfortable
+                      {t("match.stopUncomfortable")}
                     </button>
                   </div>
                 )}
@@ -826,34 +838,34 @@ export default function TinnitusMatch({
                 {riPhase === "rating" && (
                   <div className="stack stack-5">
                     <div className="row row--between">
-                      <span className="label label--signal">Masker off — rate your tinnitus now</span>
+                      <span className="label label--signal">{t("match.rateNow")}</span>
                       <Chip tone="ghost">
-                        {riIndex + 1} of {RI_SAMPLE_TIMES.length}
+                        {t("common.of", { current: riIndex + 1, total: RI_SAMPLE_TIMES.length })}
                       </Chip>
                     </div>
 
                     <Readout
-                      label={`At ${RI_SAMPLE_TIMES[riIndex]} seconds after the masker`}
+                      label={t("match.atSeconds", { seconds: RI_SAMPLE_TIMES[riIndex] })}
                       value={riCurrent}
-                      unit="% of normal"
+                      unit={t("match.percentOfNormal")}
                       size="lg"
                       tone={riCurrent < 60 ? "ok" : riCurrent > 105 ? "crit" : "data"}
                     />
 
                     <Fader
-                      label="How loud is it compared with before the masker?"
+                      label={t("match.compareLoudness")}
                       value={riCurrent}
                       min={0}
                       max={120}
                       step={5}
                       onChange={setRiCurrent}
-                      lowLabel="0% — completely gone"
-                      highLabel="120% — louder than before"
+                      lowLabel={t("match.riLow")}
+                      highLabel={t("match.riHigh")}
                       tone="data"
                     />
 
                     <button type="button" className="btn btn--primary btn--lg" onClick={recordRiSample}>
-                      Record this rating
+                      {t("match.recordRating")}
                     </button>
                   </div>
                 )}
@@ -862,15 +874,20 @@ export default function TinnitusMatch({
                   <div className="stack stack-4">
                     <div className="row" style={{ gap: "var(--s8)" }}>
                       <Readout
-                        label="Depth"
+                        label={t("match.depth")}
                         value={riAnalysis.depthPct.toFixed(0)}
                         unit="%"
                         size="lg"
                         tone={riAnalysis.depthPct >= 40 ? "ok" : riAnalysis.depthPct <= -10 ? "crit" : "warn"}
                       />
-                      <Readout label="Duration" value={riAnalysis.durationS ?? "—"} unit="s" size="md" />
+                      <Readout
+                        label={t("match.duration")}
+                        value={riAnalysis.durationS ?? "—"}
+                        unit="s"
+                        size="md"
+                      />
                       <div className="stack stack-1">
-                        <span className="label">Category</span>
+                        <span className="label">{t("match.category")}</span>
                         <Chip
                           tone={
                             riAnalysis.category === "Complete" || riAnalysis.category === "Partial"
@@ -881,14 +898,16 @@ export default function TinnitusMatch({
                           }
                           dot
                         >
-                          {riAnalysis.category}
+                          {t(riAnalysis.categoryKey)}
                         </Chip>
                       </div>
                     </div>
-                    <p style={{ fontSize: "var(--fs-small)" }}>{riAnalysis.note}</p>
+                    <p style={{ fontSize: "var(--fs-small)" }}>
+                      {riAnalysis.noteKey ? t(riAnalysis.noteKey) : ""}
+                    </p>
                     <div className="row row--end">
                       <button type="button" className="btn btn--primary btn--lg" onClick={finish}>
-                        Finish characterisation
+                        {t("match.finishCharacterisation")}
                       </button>
                     </div>
                   </div>
@@ -897,7 +916,7 @@ export default function TinnitusMatch({
                 {riPhase !== "done" && (
                   <div className="row row--end">
                     <button type="button" className="btn btn--sm btn--ghost" onClick={finish}>
-                      Skip residual inhibition
+                      {t("match.skipRi")}
                     </button>
                   </div>
                 )}
@@ -905,11 +924,11 @@ export default function TinnitusMatch({
             )}
           </Panel>
 
-          <Panel title="Recovery curve" tight headPlain>
+          <Panel title={t("match.recoveryCurve")} tight headPlain>
             {riTrace.length >= 2 ? (
               <RiCurve trace={riTrace} depthPct={riAnalysis?.depthPct} durationS={riAnalysis?.durationS} />
             ) : (
-              <p className="meta dim">The curve appears as you record ratings.</p>
+              <p className="meta dim">{t("match.curveAppears")}</p>
             )}
           </Panel>
         </div>

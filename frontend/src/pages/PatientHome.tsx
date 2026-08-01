@@ -22,6 +22,8 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { api, ApiError, type Assessment } from "../api/client";
 import { useSession } from "../state/session";
 import { Chip, ErrorState, Loading, Panel, fmt, useAsync } from "../components/ui";
@@ -53,63 +55,32 @@ import {
  * ("stay positive and it will fade") is the fastest way to lose someone who has
  * had it for ten years.
  */
-const DAILY_QUOTES: { line: string; source: string }[] = [
-  {
-    line: "The goal is not silence. It is getting to the point where the sound is there and you are not listening to it.",
-    source: "Tinnitus retraining principle",
-  },
-  {
-    line: "A bad night does not undo a good month. Trajectories are measured in weeks, not evenings.",
-    source: "On tracking progress",
-  },
-  {
-    line: "Most people who improve do not notice the day it happened. They notice they have stopped checking.",
-    source: "Habituation, in practice",
-  },
-  {
-    line: "Sound therapy works by giving your brain something else to encode. Quiet rooms make tinnitus louder for exactly that reason.",
-    source: "Why the masker helps",
-  },
-  {
-    line: "Sleep is usually the highest-yield thing to fix. Everything else gets easier once it is fixed.",
-    source: "Clinical priority order",
-  },
-  {
-    line: "Stress does not cause tinnitus, but it reliably turns the volume up. That is a lever you can actually pull.",
-    source: "On the stress link",
-  },
-  {
-    line: "You are allowed to have a day where you do none of this. Consistency over a month beats perfection over a week.",
-    source: "On adherence",
-  },
-  {
-    line: "Asking 'is it still there?' is how you keep it in the foreground. The question itself is part of the loop.",
-    source: "Attention and tinnitus",
-  },
-  {
-    line: "Hearing loss and tinnitus travel together. Treating the loss is often the single biggest thing that helps.",
-    source: "On hearing aids",
-  },
-  {
-    line: "Nothing about this is imaginary. There is a measurable region of your cochlea that stopped sending signal.",
-    source: "The mechanism",
-  },
-];
+/**
+ * Ten quotes, held in the translation files under `home.quotes.<index>` and
+ * selected here by index.
+ *
+ * The count lives in the code rather than being derived from the resource
+ * bundle so that a language which has not yet translated all ten cannot change
+ * *which* quote a given day shows — every reader gets the same thought on the
+ * same day regardless of language, and a missing key falls back to English
+ * rather than shifting the rotation.
+ */
+const QUOTE_COUNT = 10;
 
-function quoteOfTheDay(): { line: string; source: string } {
+function quoteIndexForToday(): number {
   const daysSinceEpoch = Math.floor(Date.now() / 86_400_000);
-  return DAILY_QUOTES[daysSinceEpoch % DAILY_QUOTES.length];
+  return daysSinceEpoch % QUOTE_COUNT;
 }
 
 /* ------------------------------------------------------------------------- */
 /* Wellness check                                                             */
 /* ------------------------------------------------------------------------- */
 const WELLNESS_OPTIONS = [
-  { value: 5, label: "Good", tone: "ok" as const, reply: "Good days are worth noticing. They are data too." },
-  { value: 4, label: "OK", tone: "ok" as const, reply: "Steady is a perfectly good place to be." },
-  { value: 3, label: "Up and down", tone: "warn" as const, reply: "Fluctuation is normal — most people's weeks look like this." },
-  { value: 2, label: "Difficult", tone: "warn" as const, reply: "Difficult days are common and they do pass. A therapy block often helps." },
-  { value: 1, label: "Struggling", tone: "crit" as const, reply: "Sorry it is a hard one. You do not have to sit with it alone — the assistant is there any hour." },
+  { value: 5, key: "good", tone: "ok" as const },
+  { value: 4, key: "ok", tone: "ok" as const },
+  { value: 3, key: "mixed", tone: "warn" as const },
+  { value: 2, key: "difficult", tone: "warn" as const },
+  { value: 1, key: "struggling", tone: "crit" as const },
 ];
 
 /**
@@ -152,7 +123,7 @@ interface Comparison {
  * noise as progress, which costs trust the first time the next assessment
  * reverses it.
  */
-function buildComparisons(current: Assessment, previous: Assessment): Comparison[] {
+function buildComparisons(t: TFunction, current: Assessment, previous: Assessment): Comparison[] {
   const out: Comparison[] = [];
 
   const thiNow = current.thi_score;
@@ -163,20 +134,19 @@ function buildComparisons(current: Assessment, previous: Assessment): Comparison
       out.push({
         text:
           current.thi_grade && previous.thi_grade && current.thi_grade !== previous.thi_grade
-            ? `Your tinnitus severity has dropped from ${previous.thi_grade.toLowerCase()} to ${current.thi_grade.toLowerCase()}.`
-            : `Your tinnitus handicap score has improved by ${Math.abs(delta)} points since your last assessment.`,
+            ? // The grades come from the server as "Grade 3 - Moderate". They are
+              // interpolated as given rather than lower-cased: `toLowerCase()` is a
+              // no-op on Tamil and Devanagari, which have no letter case, so the
+              // English-only flourish bought nothing and the sentence reads better
+              // in all three languages without it.
+              t("home.since.thiGradeDown", { from: previous.thi_grade, to: current.thi_grade })
+            : t("home.since.thiDown", { points: Math.abs(delta) }),
         tone: "ok",
       });
     } else if (delta >= 7) {
-      out.push({
-        text: `Your tinnitus handicap score has risen by ${delta} points since your last assessment — worth raising with your clinician.`,
-        tone: "warn",
-      });
+      out.push({ text: t("home.since.thiUp", { points: delta }), tone: "warn" });
     } else {
-      out.push({
-        text: "Your tinnitus severity is holding steady since your last assessment.",
-        tone: "ghost",
-      });
+      out.push({ text: t("home.since.thiSteady"), tone: "ghost" });
     }
   }
 
@@ -186,10 +156,7 @@ function buildComparisons(current: Assessment, previous: Assessment): Comparison
   const psqiWas = previous.psqi_score;
   if (psqiNow !== null && psqiWas !== null && Math.abs(psqiNow - psqiWas) >= 3) {
     out.push({
-      text:
-        psqiNow < psqiWas
-          ? "Your sleep quality has improved compared to your last assessment."
-          : "Your sleep has been more disturbed than at your last assessment.",
+      text: t(psqiNow < psqiWas ? "home.since.sleepBetter" : "home.since.sleepWorse"),
       tone: psqiNow < psqiWas ? "ok" : "warn",
     });
   }
@@ -205,10 +172,7 @@ function buildComparisons(current: Assessment, previous: Assessment): Comparison
     const threshold = current.pss10_score !== null ? 4 : 2;
     if (Math.abs(stressNow - stressWas) >= threshold) {
       out.push({
-        text:
-          stressNow < stressWas
-            ? "Your stress level has improved since your previous assessment."
-            : "Your stress level is higher than at your previous assessment.",
+        text: t(stressNow < stressWas ? "home.since.stressBetter" : "home.since.stressWorse"),
         tone: stressNow < stressWas ? "ok" : "warn",
       });
     }
@@ -218,10 +182,7 @@ function buildComparisons(current: Assessment, previous: Assessment): Comparison
   const anxietyWas = previous.gad7_score;
   if (anxietyNow !== null && anxietyWas !== null && Math.abs(anxietyNow - anxietyWas) >= 4) {
     out.push({
-      text:
-        anxietyNow < anxietyWas
-          ? "Your anxiety score has come down since your previous assessment."
-          : "Your anxiety score has risen since your previous assessment.",
+      text: t(anxietyNow < anxietyWas ? "home.since.anxietyBetter" : "home.since.anxietyWorse"),
       tone: anxietyNow < anxietyWas ? "ok" : "warn",
     });
   }
@@ -231,6 +192,7 @@ function buildComparisons(current: Assessment, previous: Assessment): Comparison
 
 /* ------------------------------------------------------------------------- */
 export default function PatientHome() {
+  const { t } = useTranslation();
   const session = useSession((s) => s.session);
   const actingName = useSession((s) => s.actingPatientName);
   const actingPatientId = useSession((s) => s.actingPatientId);
@@ -264,7 +226,7 @@ export default function PatientHome() {
     }
   }
 
-  if (profile.loading || assessments.loading) return <Loading label="Loading" rows={4} />;
+  if (profile.loading || assessments.loading) return <Loading label={t("home.loading")} rows={4} />;
   if (profile.error) return <ErrorState error={profile.error} retry={profile.reload} />;
 
   const firstName = (actingName ?? session?.full_name ?? "").split(" ")[0];
@@ -272,7 +234,7 @@ export default function PatientHome() {
   const assessment = completed.length > 0 ? completed[completed.length - 1] : null;
   const previous = completed.length > 1 ? completed[completed.length - 2] : null;
   const nextAppointment = consultation.data?.upcoming[0] ?? null;
-  const quote = quoteOfTheDay();
+  const quoteIndex = quoteIndexForToday();
 
   /* -- nothing on file yet: one screen, one button ------------------------ */
   if (!assessment) {
@@ -295,10 +257,10 @@ export default function PatientHome() {
           </svg>
           <div className="stack stack-3" style={{ position: "relative", maxWidth: "34ch" }}>
             <h1 style={{ fontSize: "clamp(1.8rem, 4vw, 2.5rem)" }}>
-              {firstName ? `Hello, ${firstName}` : "Welcome"}
+              {firstName ? t("home.hello", { name: firstName }) : t("home.welcome")}
             </h1>
             <p className="lead" style={{ fontSize: "var(--fs-body)" }}>
-              Let's find out what your tinnitus actually is. Three steps, about 10 minutes.
+              {t("home.firstRun.lead")}
             </p>
           </div>
         </section>
@@ -308,24 +270,26 @@ export default function PatientHome() {
             <IconClipboard size={22} />
           </span>
           <span className="action__body">
-            <span className="action__title">Start your assessment</span>
-            <span className="action__sub">You will need headphones and a quiet room</span>
+            <span className="action__title">{t("home.firstRun.startTitle")}</span>
+            <span className="action__sub">{t("home.firstRun.startSub")}</span>
           </span>
           <IconArrowRight className="action__go" size={20} />
         </Link>
 
         <div className="grid grid-3">
           {[
-            { icon: <IconEar size={20} />, t: "Hearing check", s: "Measured properly, not guessed" },
-            { icon: <IconWave size={20} />, t: "A therapy plan", s: "Built from your own numbers" },
-            { icon: <IconChat size={20} />, t: "Support, any hour", s: "Including 3am" },
-          ].map((c) => (
-            <Panel key={c.t} tight>
+            { icon: <IconEar size={20} />, key: "hearing" },
+            { icon: <IconWave size={20} />, key: "plan" },
+            { icon: <IconChat size={20} />, key: "support" },
+          ].map((card) => (
+            <Panel key={card.key} tight>
               <div className="row row--tight">
-                <span className="iconbadge">{c.icon}</span>
+                <span className="iconbadge">{card.icon}</span>
                 <div style={{ minWidth: 0 }}>
-                  <strong style={{ fontSize: "var(--fs-small)", display: "block" }}>{c.t}</strong>
-                  <span className="meta">{c.s}</span>
+                  <strong style={{ fontSize: "var(--fs-small)", display: "block" }}>
+                    {t(`home.firstRun.${card.key}Title`)}
+                  </strong>
+                  <span className="meta">{t(`home.firstRun.${card.key}Sub`)}</span>
                 </div>
               </div>
             </Panel>
@@ -335,7 +299,7 @@ export default function PatientHome() {
     );
   }
 
-  const comparisons = previous ? buildComparisons(assessment, previous) : [];
+  const comparisons = previous ? buildComparisons(t, assessment, previous) : [];
   const answered = WELLNESS_OPTIONS.find((option) => option.value === wellness) ?? null;
 
   return (
@@ -343,16 +307,19 @@ export default function PatientHome() {
       {/* -- page head ------------------------------------------------------ */}
       <header className="pagehead">
         <div className="pagehead__title">
-          <span className="label label--signal">Overview</span>
+          <span className="label label--signal">{t("home.overview")}</span>
           <h1 style={{ fontSize: "clamp(2rem, 5vw, 3.25rem)" }}>
-            {firstName ? firstName : "Your tinnitus"}
+            {firstName ? firstName : t("home.yourTinnitus")}
           </h1>
           <p className="meta">
-            {assessment.thi_grade ?? "Assessed"} · last checked {fmt.ago(assessment.created_at)}
+            {t("home.lastChecked", {
+              grade: assessment.thi_grade ?? t("home.assessed"),
+              when: fmt.ago(assessment.created_at),
+            })}
           </p>
         </div>
         <Link className="btn btn--sm" to="/assessment">
-          New assessment
+          {t("home.newAssessment")}
         </Link>
       </header>
 
@@ -364,17 +331,22 @@ export default function PatientHome() {
       {nextAppointment && <AppointmentStrip appointment={nextAppointment} />}
 
       {/* -- quick access, pinned to the top -------------------------------- */}
-      <nav className="grid grid-3" aria-label="Quick access">
+      <nav className="grid grid-3" aria-label={t("shell.quickAccess")}>
         <Link className="action" to="/therapy">
           <span className="iconbadge">
             <IconWave size={20} />
           </span>
           <span className="action__body">
-            <span className="action__title">Therapy</span>
+            <span className="action__title">{t("home.quick.therapy")}</span>
             <span className="action__sub">
               {prescription.data
-                ? `${prescription.data.program.length} sounds · ${prescription.data.daily_minutes_target} min/day`
-                : "No plan yet"}
+                ? t("home.quick.therapyPlan", {
+                    sounds: t("units.sounds", { count: prescription.data.program.length }),
+                    minutes: t("units.minutesPerDay", {
+                      count: prescription.data.daily_minutes_target,
+                    }),
+                  })
+                : t("home.quick.noPlan")}
             </span>
           </span>
           <IconArrowRight className="action__go" size={18} />
@@ -385,8 +357,8 @@ export default function PatientHome() {
             <IconChat size={20} />
           </span>
           <span className="action__body">
-            <span className="action__title">Support</span>
-            <span className="action__sub">Everyday Assistant Companion</span>
+            <span className="action__title">{t("home.quick.support")}</span>
+            <span className="action__sub">{t("home.quick.supportSub")}</span>
           </span>
           <IconArrowRight className="action__go" size={18} />
         </Link>
@@ -398,13 +370,13 @@ export default function PatientHome() {
               <IconUser size={20} />
             </span>
             <span className="action__body">
-              <span className="action__title">Doctor consultation</span>
+              <span className="action__title">{t("home.quick.consultation")}</span>
               <span className="action__sub">
                 {nextAppointment
-                  ? `Next ${fmt.dateTime(nextAppointment.scheduled_for)}`
+                  ? t("home.quick.nextAt", { when: fmt.dateTime(nextAppointment.scheduled_for) })
                   : profile.data?.clinician_name
-                    ? `With ${profile.data.clinician_name}`
-                    : "Book an appointment"}
+                    ? t("home.quick.withClinician", { name: profile.data.clinician_name })
+                    : t("home.quick.bookAppointment")}
               </span>
             </span>
           <IconArrowRight className="action__go" size={18} />
@@ -421,12 +393,12 @@ export default function PatientHome() {
                 <IconMoodSmile size={16} />
               </span>
               <div style={{ minWidth: 0 }}>
-                <h2 className="wellness__title">How have you been today?</h2>
-                <span className="meta">One tap. Nobody is scoring you.</span>
+                <h2 className="wellness__title">{t("home.wellness.question")}</h2>
+                <span className="meta">{t("home.wellness.sub")}</span>
               </div>
             </div>
 
-            <div className="wellness__options" role="group" aria-label="How have you been today?">
+            <div className="wellness__options" role="group" aria-label={t("home.wellness.question")}>
               {WELLNESS_OPTIONS.map((option) => (
                 <button
                   key={option.value}
@@ -436,23 +408,25 @@ export default function PatientHome() {
                   onClick={() => recordWellness(option.value)}
                 >
                   {wellness === option.value && <IconCheck size={13} />}
-                  {option.label}
+                  {t(`home.wellness.${option.key}`)}
                 </button>
               ))}
             </div>
 
             {answered && (
               <div className="wellness__reply fade-in">
-                <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.55 }}>{answered.reply}</p>
+                <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.55 }}>
+                  {t(`home.wellness.${answered.key}Reply`)}
+                </p>
                 {answered.value <= 2 && (
                   <div className="row row--tight" style={{ marginTop: "var(--s3)" }}>
                     <Link className="btn btn--sm btn--primary" to="/support">
                       <IconChat size={14} />
-                      Talk it through
+                      {t("home.wellness.talkItThrough")}
                     </Link>
                     <Link className="btn btn--sm" to="/therapy">
                       <IconWave size={14} />
-                      Start a block
+                      {t("home.wellness.startBlock")}
                     </Link>
                   </div>
                 )}
@@ -463,15 +437,15 @@ export default function PatientHome() {
           {/* quote of the day */}
           <figure className="quote">
             <IconSpark size={16} className="quote__mark" />
-            <blockquote className="quote__line">{quote.line}</blockquote>
-            <figcaption className="quote__source">{quote.source}</figcaption>
+            <blockquote className="quote__line">{t(`home.quotes.${quoteIndex}.line`)}</blockquote>
+            <figcaption className="quote__source">{t(`home.quotes.${quoteIndex}.source`)}</figcaption>
           </figure>
         </div>
       </Panel>
 
       {/* -- how you compare to last time ------------------------------------ */}
       <Panel
-        title="Since your last assessment"
+        title={t("home.since.title")}
         bracketed
         aside={
           previous ? (
@@ -482,16 +456,9 @@ export default function PatientHome() {
         }
       >
         {!previous ? (
-          <p className="meta">
-            This is your first completed assessment, so there is nothing to compare it against yet. Your
-            next one will show what has changed — a fall of 7 points or more on the handicap score is a
-            real improvement rather than measurement noise.
-          </p>
+          <p className="meta">{t("home.since.firstTime")}</p>
         ) : comparisons.length === 0 ? (
-          <p className="meta">
-            Nothing has moved far enough to call it a change. That is a genuine finding, not a gap — small
-            swings between assessments are usually measurement noise.
-          </p>
+          <p className="meta">{t("home.since.noChange")}</p>
         ) : (
           <ul className="stack stack-3" style={{ listStyle: "none", padding: 0, margin: 0 }}>
             {comparisons.map((item, i) => (
@@ -506,54 +473,59 @@ export default function PatientHome() {
 
       {/* -- where things stand, in words ------------------------------------ */}
       <div className="grid grid-2">
-        <Panel title="Your latest assessment" tight headPlain>
+        <Panel title={t("home.latest.title")} tight headPlain>
           <dl className="factlist">
             <div>
-              <dt>Tinnitus handicap</dt>
+              <dt>{t("home.latest.handicap")}</dt>
               <dd>
-                {assessment.thi_score ?? "—"}
+                {assessment.thi_score === null ? "—" : fmt.int(assessment.thi_score)}
                 {assessment.thi_score !== null && <span className="factlist__unit">/100</span>}
                 {assessment.thi_grade && <span className="factlist__note">{assessment.thi_grade}</span>}
               </dd>
             </div>
             <div>
-              <dt>Hearing</dt>
+              <dt>{t("home.latest.hearing")}</dt>
               <dd>
-                {assessment.hearing_grade ?? "Not graded"}
+                {assessment.hearing_grade ?? t("common.notGraded")}
                 {assessment.pitch_match_hz && (
-                  <span className="factlist__note">Tinnitus near {fmt.hz(assessment.pitch_match_hz)} Hz</span>
+                  <span className="factlist__note">
+                    {t("home.latest.pitchNear", { hz: fmt.hz(assessment.pitch_match_hz) })}
+                  </span>
                 )}
               </dd>
             </div>
             <div>
-              <dt>Therapy plan</dt>
+              <dt>{t("home.latest.plan")}</dt>
               <dd>
-                {prescription.data ? "Active" : "None yet"}
+                {t(prescription.data ? "home.latest.planActive" : "home.latest.planNone")}
                 <span className="factlist__note">
                   {prescription.data
-                    ? `Review after ${prescription.data.review_after_days} days`
-                    : "Generated from your assessment"}
+                    ? t("home.latest.reviewAfter", { days: prescription.data.review_after_days })
+                    : t("home.latest.generatedFrom")}
                 </span>
               </dd>
             </div>
           </dl>
         </Panel>
 
-        <Panel title="What to do next" tight headPlain>
+        <Panel title={t("home.next.title")} tight headPlain>
           <div className="stack stack-3">
             <p className="meta">
               {prescription.data
-                ? `Your programme is ${prescription.data.daily_minutes_target} minutes a day, split across ${prescription.data.program.length} sounds. Doing some of it beats doing none of it.`
-                : "Your therapy plan is built from your assessment measurements. Once it exists it will appear here."}
+                ? t("home.next.withPlan", {
+                    minutes: prescription.data.daily_minutes_target,
+                    count: prescription.data.program.length,
+                  })
+                : t("home.next.withoutPlan")}
             </p>
             <div className="row row--tight">
               <Link className="btn btn--sm btn--primary" to={prescription.data ? "/therapy" : "/assessment"}>
-                {prescription.data ? "Open my programme" : "Start an assessment"}
+                {t(prescription.data ? "home.next.openProgramme" : "home.next.startAssessment")}
                 <IconArrowRight size={14} />
               </Link>
               <Link className="btn btn--sm btn--ghost" to="/results">
                 <IconTrend size={14} />
-                Full report
+                {t("home.next.fullReport")}
               </Link>
             </div>
           </div>

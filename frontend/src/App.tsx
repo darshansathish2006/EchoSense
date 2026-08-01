@@ -10,8 +10,10 @@
 
 import { Suspense, useEffect } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useSession } from "./state/session";
 import { Brand, HotkeyProvider, Loading, Panel, ThemeToggle, ToastStack } from "./components/ui";
+import { LanguageSelector } from "./components/LanguageSelector";
 import { IconUser, NAV_ICONS } from "./components/icons";
 import { Tour, TourButton, useTour } from "./components/Tour";
 import { engine } from "./audio/engine";
@@ -35,19 +37,26 @@ import Guide from "./pages/Guide";
  * which is where the question it answers actually gets asked. A separate page
  * meant navigating away from your results to look at a picture of them.
  */
+/**
+ * Navigation entries carry a translation *key* rather than a label. The rail is
+ * rendered from this list on every language change, so the labels have to be
+ * resolved at render time — a pre-translated constant would be frozen in
+ * whichever language happened to be active when this module was first
+ * evaluated.
+ */
 const PATIENT_NAV = [
-  { to: "/", label: "Overview", end: true },
-  { to: "/assessment", label: "Assessment" },
-  { to: "/therapy", label: "Therapy" },
-  { to: "/support", label: "Support" },
-  { to: "/consultation", label: "Doctor consultation" },
-  { to: "/results", label: "Results" },
-  { to: "/guide", label: "Guide" },
+  { to: "/", labelKey: "nav.overview", end: true },
+  { to: "/assessment", labelKey: "nav.assessment" },
+  { to: "/therapy", labelKey: "nav.therapy" },
+  { to: "/support", labelKey: "nav.support" },
+  { to: "/consultation", labelKey: "nav.consultation" },
+  { to: "/results", labelKey: "nav.results" },
+  { to: "/guide", labelKey: "nav.guide" },
 ];
 
 const CLINICIAN_NAV = [
-  { to: "/clinic", label: "Caseload", end: true },
-  { to: "/guide", label: "Guide" },
+  { to: "/clinic", labelKey: "nav.caseload", end: true },
+  { to: "/guide", labelKey: "nav.guide" },
 ];
 
 /**
@@ -62,11 +71,12 @@ const CLINICIAN_NAV = [
  * they have already produced: results, reports, consultation detail and history.
  * Those live on the patient record and Results, both of which are here.
  */
-const CLINICIAN_PATIENT_NAV: { to: string; label: string; end?: boolean }[] = [
-  { to: "/results", label: "Results" },
+const CLINICIAN_PATIENT_NAV: { to: string; labelKey: string; end?: boolean }[] = [
+  { to: "/results", labelKey: "nav.results" },
 ];
 
 export default function App() {
+  const { t } = useTranslation();
   const session = useSession((s) => s.session);
   const booting = useSession((s) => s.booting);
   const hydrate = useSession((s) => s.hydrate);
@@ -97,7 +107,7 @@ export default function App() {
   if (booting) {
     return (
       <main className="wrap wrap--narrow" style={{ paddingTop: "var(--s16)" }}>
-        <Loading label="Starting" />
+        <Loading label={t("shell.starting")} />
       </main>
     );
   }
@@ -114,13 +124,15 @@ export default function App() {
         <aside className="rail no-print">
           <div className="rail__brand">
             <NavLink to={isClinician ? "/clinic" : "/"} style={{ textDecoration: "none" }}>
-              <Brand subtitle={isClinician ? "Clinician console" : "Tinnitus platform"} />
+              <Brand
+                subtitle={t(isClinician ? "shell.brandSubtitleClinician" : "shell.brandSubtitlePatient")}
+              />
             </NavLink>
           </div>
 
-          <nav className="rail__nav" aria-label="Main">
+          <nav className="rail__nav" aria-label={t("shell.mainNav")}>
             {nav.map((item) => (
-              <RailLink key={item.to} to={item.to} end={item.end} label={item.label} />
+              <RailLink key={item.to} to={item.to} end={item.end} label={t(item.labelKey)} />
             ))}
 
             {/* A clinician scoped to a patient gets that patient's screens as a
@@ -129,10 +141,10 @@ export default function App() {
             {isClinician && actingPatientId !== null && (
               <>
                 <span className="rail__group">
-                  {actingPatientName ?? `Patient #${actingPatientId}`}
+                  {actingPatientName ?? t("shell.patientNumber", { id: actingPatientId })}
                 </span>
                 {CLINICIAN_PATIENT_NAV.map((item) => (
-                  <RailLink key={item.to} to={item.to} end={item.end} label={item.label} />
+                  <RailLink key={item.to} to={item.to} end={item.end} label={t(item.labelKey)} />
                 ))}
               </>
             )}
@@ -160,9 +172,15 @@ export default function App() {
                   {session.full_name}
                 </span>
                 <span style={{ display: "block", fontSize: "var(--fs-micro)", color: "var(--on-ink-3)" }}>
-                  {session.role}
+                  {t(`shell.roles.${session.role}`, { defaultValue: session.role })}
                 </span>
               </span>
+            </div>
+            {/* The rail copy is the one place a signed-in user reliably looks
+                for account-level settings, so the language control lives here
+                as well as in the top bar. */}
+            <div style={{ marginBottom: "var(--s2)" }}>
+              <LanguageSelector variant="block" align="start" />
             </div>
             <button
               type="button"
@@ -173,7 +191,7 @@ export default function App() {
                 navigate("/");
               }}
             >
-              Sign out
+              {t("shell.signOut")}
             </button>
           </div>
         </aside>
@@ -184,11 +202,11 @@ export default function App() {
             <div className="topbar__inner">
               {isClinician && actingPatientId !== null ? (
                 <>
-                  <span className="chip chip--signal">Viewing</span>
+                  <span className="chip chip--signal">{t("shell.viewing")}</span>
                   <strong style={{ fontSize: "var(--fs-small)" }}>
-                    {actingPatientName ?? `Patient #${actingPatientId}`}
+                    {actingPatientName ?? t("shell.patientNumber", { id: actingPatientId })}
                   </strong>
-                  <span className="meta nowrap">— all patient screens show their data</span>
+                  <span className="meta nowrap">{t("shell.viewingNote")}</span>
                   <span className="spacer" />
                   <button
                     type="button"
@@ -198,24 +216,25 @@ export default function App() {
                       navigate("/clinic");
                     }}
                   >
-                    Exit patient view
+                    {t("shell.exitPatientView")}
                   </button>
                 </>
               ) : (
                 <>
                   <span className="label">
-                    {isClinician ? "Clinician console" : "Tinnitus assessment & rehabilitation"}
+                    {t(isClinician ? "shell.topbarClinician" : "shell.topbarPatient")}
                   </span>
                   <span className="spacer" />
                 </>
               )}
+              <LanguageSelector variant="compact" />
               <TourButton onClick={tour.restart} />
               <ThemeToggle />
             </div>
           </header>
 
           <main className="wrap" style={{ paddingBlock: "var(--s6) var(--s16)" }}>
-            <Suspense fallback={<Loading label="Loading module" />}>
+            <Suspense fallback={<Loading label={t("shell.loadingModule")} />}>
               <Routes>
             {isClinician ? (
               <>
@@ -273,11 +292,12 @@ function RailLink({ to, end, label }: { to: string; end?: boolean; label: string
 }
 
 function NotFound() {
+  const { t } = useTranslation();
   return (
-    <Panel title="Not found" bracketed>
-      <p className="meta">That screen does not exist.</p>
+    <Panel title={t("errors.notFound")} bracketed>
+      <p className="meta">{t("errors.notFoundBody")}</p>
       <NavLink className="btn btn--sm" to="/" style={{ marginTop: "var(--s3)" }}>
-        Back to overview
+        {t("errors.backToOverview")}
       </NavLink>
     </Panel>
   );

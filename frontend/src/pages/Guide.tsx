@@ -12,6 +12,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useSession } from "../state/session";
 import { Chip, Disclosure, Panel } from "../components/ui";
 import {
@@ -44,6 +45,22 @@ interface Entry {
 interface Section {
   id: string;
   icon: typeof IconEar;
+  /**
+   * The English source text, and the fallback when a translation is missing.
+   *
+   * The guide is the one screen whose body is *reference documentation* rather
+   * than interface copy: 54 entries of method, cut-points and guideline basis.
+   * It is wired for translation the same way as everything else — every string
+   * is looked up by key — but the English literal stays here as the
+   * `defaultValue`, so a language that has not yet had the reference text
+   * translated shows accurate English rather than a blank card or a raw key.
+   *
+   * Section titles and intros *are* translated, so the page is navigable in
+   * every language: a reader can find the section they want and read its
+   * summary in their own language even where the deep method notes underneath
+   * are still English. Completing a language means adding keys under
+   * `guide.section.<id>.entries.<n>.*` — no code changes.
+   */
   title: string;
   route?: string;
   audience: Audience | "both";
@@ -636,7 +653,17 @@ const SECTIONS: Section[] = [
 ];
 
 export default function Guide() {
+  const { t } = useTranslation();
   const [audience, setAudience] = useState<Audience>("patient");
+
+  /** Section title and intro, translated, falling back to the English source. */
+  const sectionTitle = (section: Section) =>
+    t(`guide.section.${section.id}.title`, { defaultValue: section.title });
+  const sectionIntro = (section: Section) =>
+    t(`guide.section.${section.id}.intro`, { defaultValue: section.intro }) || section.intro;
+  /** One entry field, translated, falling back to the English source. */
+  const entryText = (section: Section, index: number, field: string, fallback: string) =>
+    t(`guide.section.${section.id}.entries.${index}.${field}`, { defaultValue: fallback });
   const role = useSession((s) => s.session?.role);
   const isClinician = role === "clinician" || role === "admin";
   const visible = SECTIONS.filter((s) => s.audience === "both" || s.audience === audience);
@@ -657,12 +684,9 @@ export default function Guide() {
     <div className="stack stack-6">
       <header className="pagehead">
         <div className="pagehead__title">
-          <span className="label label--signal">Documentation</span>
-          <h1 style={{ fontSize: "clamp(2rem, 5vw, 3.25rem)" }}>The guide</h1>
-          <p className="lead">
-            Every screen, every measurement and every number — what it is, how it is produced, and what it
-            cannot tell you.
-          </p>
+          <span className="label label--signal">{t("guide.label")}</span>
+          <h1 style={{ fontSize: "clamp(2rem, 5vw, 3.25rem)" }}>{t("guide.title")}</h1>
+          <p className="lead">{t("guide.lead")}</p>
         </div>
         <div className="btn-group">
           <button
@@ -671,7 +695,7 @@ export default function Guide() {
             aria-pressed={audience === "patient"}
             onClick={() => setAudience("patient")}
           >
-            For patients
+            {t("guide.forPatients")}
           </button>
           <button
             type="button"
@@ -679,7 +703,7 @@ export default function Guide() {
             aria-pressed={audience === "clinician"}
             onClick={() => setAudience("clinician")}
           >
-            For clinicians
+            {t("guide.forClinicians")}
           </button>
         </div>
       </header>
@@ -694,28 +718,32 @@ export default function Guide() {
                   <section.icon size={20} />
                 </span>
                 <div style={{ minWidth: 0 }}>
-                  <h2 style={{ fontSize: "var(--fs-h3)" }}>{section.title}</h2>
-                  <p className="meta">{section.intro}</p>
+                  <h2 style={{ fontSize: "var(--fs-h3)" }}>{sectionTitle(section)}</h2>
+                  <p className="meta">{sectionIntro(section)}</p>
                 </div>
               </div>
 
               <div className="stack stack-3">
-                {section.entries.map(({ label, entry }) => (
+                {section.entries.map(({ label, entry }, index) => (
                   <Panel key={label} tight>
                     <div className="stack stack-3">
-                      <strong style={{ fontSize: "var(--fs-body)" }}>{label}</strong>
-                      <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.6 }}>{entry.what}</p>
+                      <strong style={{ fontSize: "var(--fs-body)" }}>
+                        {entryText(section, index, "label", label)}
+                      </strong>
+                      <p style={{ fontSize: "var(--fs-small)", lineHeight: 1.6 }}>
+                        {entryText(section, index, "what", entry.what)}
+                      </p>
 
                       {entry.how && (
                         <p className="meta" style={{ fontSize: "var(--fs-tiny)", lineHeight: 1.65 }}>
-                          {entry.how}
+                          {entryText(section, index, "how", entry.how)}
                         </p>
                       )}
 
                       {entry.clinical && audience === "clinician" && (
-                        <Disclosure summary="Method and cut-points">
+                        <Disclosure summary={t("guide.methodAndCutPoints")}>
                           <p className="meta" style={{ lineHeight: 1.65 }}>
-                            {entry.clinical}
+                            {entryText(section, index, "clinical", entry.clinical)}
                           </p>
                         </Disclosure>
                       )}
@@ -730,7 +758,7 @@ export default function Guide() {
                         >
                           <IconAlert size={15} style={{ color: "var(--warn-ink)", marginTop: 2, flex: "none" }} />
                           <p className="meta" style={{ lineHeight: 1.6 }}>
-                            {entry.limit}
+                            {entryText(section, index, "limit", entry.limit)}
                           </p>
                         </div>
                       )}
@@ -741,7 +769,7 @@ export default function Guide() {
 
               {canOpen(section) && (
                 <Link className="btn btn--sm" to={section.route!}>
-                  Open {section.title.toLowerCase()}
+                  {t("guide.openSection", { section: sectionTitle(section) })}
                 </Link>
               )}
             </section>
@@ -749,23 +777,18 @@ export default function Guide() {
 
           <Panel tone="sunken">
             <div className="stack stack-2">
-              <span className="label">In short</span>
-              <p style={{ fontSize: "var(--fs-small)" }}>
-                EchoSense is a clinical decision-support prototype. Browser hearing thresholds are screening
-                estimates. Predictions come from models trained on a simulated cohort. Terminology codes are
-                proposals requiring confirmation. Nothing here replaces assessment by a qualified audiologist —
-                and wherever a number appears in this app, that limit appears with it.
-              </p>
+              <span className="label">{t("guide.inShort")}</span>
+              <p style={{ fontSize: "var(--fs-small)" }}>{t("guide.inShortBody")}</p>
             </div>
           </Panel>
         </div>
 
         {/* -- section index -------------------------------------------------- */}
-        <nav aria-label="Guide contents">
+        <nav aria-label={t("guide.guideContents")}>
           <div style={{ position: "sticky", top: "calc(58px + var(--s5))" }}>
             <Panel tight>
               <span className="label" style={{ marginBottom: "var(--s3)" }}>
-                Contents
+                {t("guide.contents")}
               </span>
               <div className="stack stack-1">
                 {visible.map((section) => (
@@ -782,28 +805,26 @@ export default function Guide() {
                     }}
                   >
                     <section.icon size={15} />
-                    <span>{section.title}</span>
+                    <span>{sectionTitle(section)}</span>
                   </a>
                 ))}
               </div>
               <hr className="rule rule--tight" />
               <div className="stack stack-2">
                 <Chip tone="ghost">
-                  {audience === "patient" ? "Patient view" : "Clinician view"}
+                  {t(audience === "patient" ? "guide.patientView" : "guide.clinicianView")}
                 </Chip>
                 <p className="meta">
-                  {audience === "patient"
-                    ? "Switch to the clinician view for methods, cut-points and the guidelines each measurement follows."
-                    : "Clinical detail is shown under 'Method and cut-points' in each card."}
+                  {t(audience === "patient" ? "guide.patientViewNote" : "guide.clinicianViewNote")}
                 </p>
               </div>
             </Panel>
 
             <Panel tight tone="sunken" style={{ marginTop: "var(--s3)" }}>
               <div className="stack stack-2">
-                <span className="label">Need a hand?</span>
+                <span className="label">{t("guide.needAHand")}</span>
                 <p className="meta">
-                  The <strong>?</strong> in the header replays the short tour of each screen at any time.
+                  <Trans i18nKey="guide.needAHandBody" components={[<strong key="0" />]} />
                 </p>
               </div>
             </Panel>

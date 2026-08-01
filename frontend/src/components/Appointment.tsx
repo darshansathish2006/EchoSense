@@ -19,15 +19,26 @@
  */
 
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import type { ConsultationAppointment } from "../api/client";
 import { Chip, Panel, fmt } from "./ui";
 import { IconAlert, IconCalendar, IconCheck, IconUser, IconWave } from "./icons";
 
-export const MODALITY_LABEL: Record<string, string> = {
-  teleaudiology: "Video call",
-  in_person: "In person",
-  telephone: "Telephone",
-};
+/**
+ * Translate a backend modality or status token.
+ *
+ * `defaultValue` matters here: the API owns these vocabularies and can add a
+ * value after this client ships. A humanised token is a worse label than a
+ * translated one but a far better one than a blank chip on an appointment card.
+ */
+export function modalityLabel(t: TFunction, modality: string): string {
+  return t(`appointment.modality.${modality}`, { defaultValue: fmt.titleCase(modality) });
+}
+
+export function appointmentStatusLabel(t: TFunction, status: string): string {
+  return t(`appointment.status.${status}`, { defaultValue: fmt.titleCase(status) });
+}
 
 export const APPOINTMENT_STATUS_TONE: Record<string, "ok" | "warn" | "ghost" | "crit"> = {
   scheduled: "ok",
@@ -46,18 +57,22 @@ function minutesUntil(iso: string): number {
  * Human "when": today and tomorrow are worth saying in words, anything further
  * out is a date. "In 43,200 minutes" is technically the answer to a question
  * nobody asked.
+ *
+ * The time itself comes from `fmt.time`, so it follows the selected language's
+ * clock convention — 12-hour with an am/pm marker in English and Hindi, and the
+ * same in Tamil, rather than a hardcoded English rendering.
  */
-function whenLabel(iso: string): string {
+export function whenLabel(t: TFunction, iso: string): string {
   const minutes = minutesUntil(iso);
-  if (minutes < 0) return "now";
-  if (minutes < 60) return `in ${minutes} min`;
+  if (minutes < 0) return t("common.now");
+  if (minutes < 60) return t("appointment.inMinutes", { count: minutes });
   const start = new Date(iso);
   const today = new Date();
   const sameDay = start.toDateString() === today.toDateString();
   const tomorrow = new Date(today.getTime() + 86_400_000).toDateString() === start.toDateString();
-  const time = start.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  if (sameDay) return `today at ${time}`;
-  if (tomorrow) return `tomorrow at ${time}`;
+  const time = fmt.time(iso);
+  if (sameDay) return t("appointment.todayAt", { time });
+  if (tomorrow) return t("appointment.tomorrowAt", { time });
   return fmt.dateTime(iso);
 }
 
@@ -68,6 +83,7 @@ export function JoinButton({
   appointment: ConsultationAppointment;
   block?: boolean;
 }) {
+  const { t } = useTranslation();
   const size = `btn btn--sm${block ? " btn--block" : ""}`;
 
   if (appointment.can_join) {
@@ -79,7 +95,7 @@ export function JoinButton({
         rel="noreferrer"
       >
         <IconWave size={15} />
-        Join meeting
+        {t("appointment.join")}
       </a>
     );
   }
@@ -87,14 +103,16 @@ export function JoinButton({
   if (!appointment.has_meeting_link) {
     return (
       <button type="button" className={size} disabled>
-        Link not issued yet
+        {t("appointment.linkNotIssued")}
       </button>
     );
   }
 
   return (
     <button type="button" className={size} disabled>
-      Opens {appointment.join_opens_at ? whenLabel(appointment.join_opens_at) : "shortly"}
+      {t("appointment.opensWhen", {
+        when: appointment.join_opens_at ? whenLabel(t, appointment.join_opens_at) : t("common.shortly"),
+      })}
     </button>
   );
 }
@@ -118,6 +136,7 @@ export function AppointmentCard({
   compact?: boolean;
   action?: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const online = appointment.is_online;
   const live = appointment.can_join;
   const waiting = online && !live && appointment.status === "scheduled";
@@ -129,20 +148,20 @@ export function AppointmentCard({
           <span className={`iconbadge iconbadge--sm${live ? " iconbadge--ok" : ""}`}>
             <IconCalendar size={15} />
           </span>
-          <span className="label">{live ? "Consultation in progress" : "Next appointment"}</span>
+          <span className="label">{t(live ? "appointment.inProgress" : "appointment.next")}</span>
         </span>
         <Chip tone={live ? "ok" : APPOINTMENT_STATUS_TONE[appointment.status] ?? "ghost"} dot={live}>
-          {live ? "live now" : fmt.titleCase(appointment.status)}
+          {live ? t("appointment.liveNow") : appointmentStatusLabel(t, appointment.status)}
         </Chip>
       </div>
 
       <div className="stack stack-2">
         <strong style={{ fontSize: "var(--fs-body)", lineHeight: 1.2 }}>
-          {whenLabel(appointment.scheduled_for)}
+          {whenLabel(t, appointment.scheduled_for)}
         </strong>
         <span className="meta">
-          {fmt.dateTime(appointment.scheduled_for)} · {appointment.duration_minutes} min ·{" "}
-          {MODALITY_LABEL[appointment.modality] ?? fmt.titleCase(appointment.modality)}
+          {fmt.dateTime(appointment.scheduled_for)} · {fmt.duration(appointment.duration_minutes)} ·{" "}
+          {modalityLabel(t, appointment.modality)}
         </span>
 
         {!compact && clinicianName && (
@@ -155,8 +174,8 @@ export function AppointmentCard({
 
         {appointment.status === "requested" && (
           <p className="meta">
-            <IconAlert size={13} style={{ color: "var(--warn-ink)", verticalAlign: "-2px" }} /> Awaiting
-            confirmation. Your clinician will confirm this time or offer another.
+            <IconAlert size={13} style={{ color: "var(--warn-ink)", verticalAlign: "-2px" }} />{" "}
+            {t("appointment.awaitingConfirmation")}
           </p>
         )}
 
@@ -172,15 +191,12 @@ export function AppointmentCard({
           </div>
           {waiting && (
             <p className="meta dim" style={{ marginTop: "var(--s2)", fontSize: "var(--fs-micro)" }}>
-              {appointment.has_meeting_link
-                ? "The join button turns on ten minutes before your appointment. Nothing to install — it opens in your browser."
-                : "Your clinician has not issued a meeting link yet. It will appear here before your appointment."}
+              {t(appointment.has_meeting_link ? "appointment.joinHint" : "appointment.noLinkHint")}
             </p>
           )}
           {live && (
             <p className="meta dim" style={{ marginTop: "var(--s2)", fontSize: "var(--fs-micro)" }}>
-              <IconCheck size={12} style={{ verticalAlign: "-1px" }} /> Opens in a new tab. Headphones are
-              worth using — your clinician may play sounds.
+              <IconCheck size={12} style={{ verticalAlign: "-1px" }} /> {t("appointment.liveHint")}
             </p>
           )}
         </>
@@ -191,16 +207,17 @@ export function AppointmentCard({
 
 /** The one-line version for the overview's quick-access row. */
 export function AppointmentStrip({ appointment }: { appointment: ConsultationAppointment }) {
+  const { t } = useTranslation();
   return (
     <div className={`apptstrip${appointment.can_join ? " apptstrip--live" : ""}`}>
       <span className="row row--tight row--nowrap" style={{ minWidth: 0 }}>
         <IconCalendar size={16} style={{ flex: "none" }} />
         <span style={{ minWidth: 0 }}>
           <strong className="apptstrip__title">
-            {appointment.can_join ? "Your consultation is live" : "Next consultation"}
+            {t(appointment.can_join ? "appointment.liveConsultation" : "appointment.nextConsultation")}
           </strong>
           <span className="apptstrip__sub">
-            {whenLabel(appointment.scheduled_for)}
+            {whenLabel(t, appointment.scheduled_for)}
             {appointment.clinician_name ? ` · ${appointment.clinician_name}` : ""}
           </span>
         </span>
@@ -208,7 +225,7 @@ export function AppointmentStrip({ appointment }: { appointment: ConsultationApp
       <span className="row row--tight row--nowrap">
         {appointment.is_online && <JoinButton appointment={appointment} />}
         <Link className="btn btn--sm btn--ghost" to="/consultation">
-          Details
+          {t("common.details")}
         </Link>
       </span>
     </div>

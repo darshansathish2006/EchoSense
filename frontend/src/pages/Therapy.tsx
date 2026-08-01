@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { api, ApiError, type Assessment } from "../api/client";
 import { useSession } from "../state/session";
 import { engine } from "../audio/engine";
@@ -33,13 +35,15 @@ import {
 import { IconPlay, IconStop, IconVolume } from "../components/icons";
 import { ChartLegend, SpectrumBars, SpectrumChart } from "../components/charts";
 
-const SCHEDULE_LABEL: Record<string, string> = {
-  morning: "Morning",
-  daytime: "During the day",
-  evening: "Evening",
-  sleep_onset: "At bedtime",
-  as_needed: "When you need it",
-};
+/**
+ * Schedule slots are backend enum values; the label is looked up under
+ * `therapy.schedule.*` at render time so it follows the active language, with
+ * the raw token as the last-resort fallback for a slot this client has not
+ * been taught yet.
+ */
+function scheduleLabel(t: TFunction, schedule: string): string {
+  return t(`therapy.schedule.${schedule}`, { defaultValue: fmt.titleCase(schedule) });
+}
 
 const FAMILY_TONE: Record<string, "signal" | "data" | "ok" | "warn" | "info"> = {
   neuromodulation: "signal",
@@ -54,6 +58,7 @@ const FAMILY_TONE: Record<string, "signal" | "data" | "ok" | "warn" | "info"> = 
 type Phase = "idle" | "pre" | "playing" | "post";
 
 export default function Therapy() {
+  const { t } = useTranslation();
   const toast = useSession((s) => s.toast);
 
   const prescription = useAsync(async () => {
@@ -176,8 +181,8 @@ export default function Therapy() {
       setPhase("pre");
       toast(
         error instanceof Error
-          ? `Could not start audio: ${error.message}`
-          : "Could not start audio on this device.",
+          ? t("therapy.audioFailedNamed", { message: error.message })
+          : t("therapy.audioFailed"),
         "crit"
       );
     }
@@ -206,13 +211,13 @@ export default function Therapy() {
       const delta = preVas - postVas;
       toast(
         delta > 0.4
-          ? `Session logged — ${delta.toFixed(1)} points of relief recorded.`
-          : "Session logged.",
+          ? t("therapy.loggedRelief", { points: fmt.num(delta, 1) })
+          : t("therapy.logged"),
         "ok"
       );
       await adherence.reload();
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not log the session.", "crit");
+      toast(error instanceof ApiError ? error.message : t("therapy.logFailed"), "crit");
     }
     setPhase("idle");
     setBlock(null);
@@ -231,9 +236,9 @@ export default function Therapy() {
     setGenerating(true);
     try {
       prescription.setData(await api.therapy.generate(assessment?.id));
-      toast("Your programme is ready.", "ok");
+      toast(t("therapy.ready"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not build a plan.", "crit");
+      toast(error instanceof ApiError ? error.message : t("therapy.buildFailed"), "crit");
     } finally {
       setGenerating(false);
     }
@@ -244,10 +249,10 @@ export default function Therapy() {
     try {
       const revised = await api.therapy.adapt();
       prescription.setData(revised);
-      toast(`Plan updated to revision ${revised.revision}.`, "ok");
+      toast(t("therapy.adapted", { revision: revised.revision }), "ok");
     } catch (error) {
       toast(
-        error instanceof ApiError ? error.message : "Could not adapt the plan.",
+        error instanceof ApiError ? error.message : t("therapy.adaptFailed"),
         error instanceof ApiError && error.status === 412 ? "info" : "crit"
       );
     } finally {
@@ -258,7 +263,7 @@ export default function Therapy() {
   // Wait for the assessment too: the level derivation needs its audiogram, and
   // rendering the player before it arrives would briefly show the conservative
   // fallback level and then jump.
-  if (prescription.loading || latest.loading) return <Loading label="Loading your plan" rows={4} />;
+  if (prescription.loading || latest.loading) return <Loading label={t("therapy.loading")} rows={4} />;
   if (prescription.error) return <ErrorState error={prescription.error} retry={prescription.reload} />;
 
   if (!plan) {
@@ -269,12 +274,8 @@ export default function Therapy() {
     return (
       <Panel bracketed>
         <EmptyState
-          title={hasAssessment ? "No active plan on your record" : "No therapy plan yet"}
-          body={
-            hasAssessment
-              ? "Your assessment is complete, so a programme can be built from it now — the notch frequency comes from your pitch match and the level from your masking and discomfort thresholds."
-              : "Your plan is generated from your assessment measurements — the notch frequency comes from your pitch match, the level from your masking and discomfort thresholds."
-          }
+          title={t(hasAssessment ? "therapy.noActivePlanTitle" : "therapy.noPlanTitle")}
+          body={t(hasAssessment ? "therapy.noActivePlanBody" : "therapy.noPlanBody")}
           action={
             hasAssessment ? (
               <button
@@ -283,11 +284,11 @@ export default function Therapy() {
                 onClick={generatePlan}
                 disabled={generating}
               >
-                {generating ? "Building your programme…" : "Build my programme"}
+                {generating ? t("therapy.building") : t("therapy.build")}
               </button>
             ) : (
               <Link className="btn btn--primary" to="/assessment">
-                Start an assessment
+                {t("therapy.startAssessment")}
               </Link>
             )
           }
@@ -311,21 +312,26 @@ export default function Therapy() {
     <div className="stack stack-6">
       <header className="row row--between">
         <div className="stack stack-1">
-          <span className="label label--signal">Sound therapy</span>
-          <h1>Your programme</h1>
+          <span className="label label--signal">{t("therapy.label")}</span>
+          <h1>{t("therapy.title")}</h1>
           <p className="meta">
-            Revision {plan.revision} · {fmt.titleCase(String(level.strategy ?? "mixing point"))} · target{" "}
-            {plan.daily_minutes_target} min/day · review in {plan.review_after_days} days
-            {plan.generated_by === "clinician_approved" ? " · clinician approved" : " · AI-generated, pending review"}
+            {t("therapy.subtitle", {
+              revision: plan.revision,
+              strategy: fmt.titleCase(String(level.strategy ?? "mixing point")),
+              minutes: t("units.minutesPerDay", { count: plan.daily_minutes_target }),
+              days: t("units.days", { count: plan.review_after_days }),
+            })}
+            {" · "}
+            {t(plan.generated_by === "clinician_approved" ? "therapy.clinicianApproved" : "therapy.pendingReview")}
           </p>
         </div>
         <div className="row row--tight no-print">
           <button type="button" className="btn btn--sm" onClick={() => setShowSpectrum(true)}>
             <IconVolume size={14} />
-            Verify spectrum
+            {t("therapy.verifySpectrum")}
           </button>
           <button type="button" className="btn btn--sm" onClick={runAdaptation} disabled={adapting}>
-            {adapting ? "Adapting…" : "Adapt to my response"}
+            {adapting ? t("therapy.adapting") : t("therapy.adapt")}
           </button>
         </div>
       </header>
@@ -336,9 +342,9 @@ export default function Therapy() {
       {Boolean(adherence.error || latest.error) && (
         <Panel tone="warn" tight>
           <p className="meta">
-            Your programme loaded, but some supporting data did not:{" "}
-            {adherence.error ? "adherence history" : "your latest assessment"}. Playback and logging still
-            work.{" "}
+            {t("therapy.partialLoad", {
+              what: t(adherence.error ? "therapy.partialAdherence" : "therapy.partialAssessment"),
+            })}{" "}
             <button
               type="button"
               className="btn btn--sm btn--ghost"
@@ -347,14 +353,14 @@ export default function Therapy() {
                 if (latest.error) latest.reload();
               }}
             >
-              Retry
+              {t("common.retry")}
             </button>
           </p>
         </Panel>
       )}
 
       {contraindications.length > 0 && (
-        <Panel tone="warn" title="Limits set for you specifically" bracketed>
+        <Panel tone="warn" title={t("therapy.contraindications")} bracketed>
           <ul style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)" }} className="stack stack-1">
             {contraindications.map((note, i) => (
               <li key={i}>{note}</li>
@@ -370,45 +376,45 @@ export default function Therapy() {
             <div className="stack stack-5">
               <div className="row row--between">
                 <div className="stack stack-1">
-                  <span className="label label--signal">{SCHEDULE_LABEL[block.schedule] ?? block.schedule}</span>
+                  <span className="label label--signal">{scheduleLabel(t, block.schedule)}</span>
                   <h3>{block.title}</h3>
                 </div>
                 <div className="row row--tight">
                   <Chip tone={FAMILY_TONE[block.family] ?? "ghost"}>{block.family}</Chip>
-                  {phase === "playing" && <Chip tone="signal" live>playing</Chip>}
+                  {phase === "playing" && (
+                    <Chip tone="signal" live>
+                      {t("therapy.playing")}
+                    </Chip>
+                  )}
                 </div>
               </div>
 
               {/* -- pre rating ------------------------------------------------ */}
               {phase === "pre" && (
                 <div className="stack stack-4">
-                  <p style={{ fontSize: "var(--fs-small)", maxWidth: "60ch" }}>{block.instruction || block.goal}</p>
+                  <p style={{ fontSize: "var(--fs-small)", maxWidth: "44em" }}>{block.instruction || block.goal}</p>
                   <Panel tone="sunken" tight>
                     <div className="stack stack-3">
-                      <span className="label">Before you start — how loud is your tinnitus right now?</span>
+                      <span className="label">{t("therapy.pre.prompt")}</span>
                       <Fader
-                        label="Loudness now"
+                        label={t("therapy.pre.loudnessNow")}
                         value={preVas}
                         min={0}
                         max={10}
                         step={0.5}
                         onChange={setPreVas}
-                        lowLabel="silent"
-                        highLabel="extremely loud"
+                        lowLabel={t("therapy.pre.silent")}
+                        highLabel={t("therapy.pre.extremelyLoud")}
                       />
-                      <p className="meta">
-                        We ask again afterwards. The difference is what lets the system learn which sounds
-                        actually work for you rather than guessing.
-                      </p>
+                      <p className="meta">{t("therapy.pre.note")}</p>
                     </div>
                   </Panel>
                   {levelSource === "conservative" && (
                     <Panel tone="info" tight>
                       <p className="meta">
-                        Your headphones have not been levelled on this device, so this block starts at a
-                        deliberately quiet fixed level rather than your prescribed{" "}
-                        {fmt.db(level.target_sensation_level_db, 0)} dB SL. Use the level fader to find the
-                        point where your tinnitus and the sound just blend.
+                        {t("therapy.pre.uncalibrated", {
+                          level: fmt.db(level.target_sensation_level_db, 0),
+                        })}
                       </p>
                     </Panel>
                   )}
@@ -416,7 +422,7 @@ export default function Therapy() {
                   <div className="row">
                     <button type="button" className="btn btn--primary btn--lg" onClick={startPlaying}>
                       <IconPlay size={16} />
-                      Start · {block.minutes} min
+                      {t("therapy.pre.start", { minutes: fmt.duration(block.minutes) })}
                     </button>
                     <button
                       type="button"
@@ -426,7 +432,7 @@ export default function Therapy() {
                         setBlock(null);
                       }}
                     >
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                   </div>
                 </div>
@@ -437,14 +443,20 @@ export default function Therapy() {
                 <div className="stack stack-5">
                   <div className="row" style={{ gap: "var(--s8)" }}>
                     <Readout
-                      label="Elapsed"
+                      label={t("therapy.player.elapsed")}
                       value={`${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, "0")}`}
                       size="lg"
                       tone="signal"
                     />
-                    <Readout label="Target" value={block.minutes} unit="min" size="sm" />
+                    <Readout label={t("therapy.player.target")} value={block.minutes} unit="min" size="sm" />
                     {pitchHz && block.params.notchHz ? (
-                      <Readout label="Notch at" value={fmt.hz(Number(block.params.notchHz))} unit="Hz" size="sm" tone="data" />
+                      <Readout
+                        label={t("therapy.player.notchAt")}
+                        value={fmt.hz(Number(block.params.notchHz))}
+                        unit="Hz"
+                        size="sm"
+                        tone="data"
+                      />
                     ) : null}
                   </div>
 
@@ -460,13 +472,13 @@ export default function Therapy() {
 
                   <div>
                     <span className="label" style={{ marginBottom: "var(--s2)" }}>
-                      Live output
+                      {t("therapy.player.liveOutput")}
                     </span>
                     <SpectrumBars data={spectrumData} height={64} bars={56} />
                   </div>
 
                   <Fader
-                    label="Level"
+                    label={t("therapy.player.level")}
                     value={levelDbfs}
                     min={-60}
                     max={-8}
@@ -476,22 +488,20 @@ export default function Therapy() {
                       setLevelDbfs(value);
                       handleRef.current?.setLevelDb(value, 0.25);
                     }}
-                    lowLabel="quieter"
-                    highLabel="louder"
+                    lowLabel={t("therapy.player.quieter")}
+                    highLabel={t("therapy.player.louder")}
                   />
 
                   <Panel tone="warn" tight>
                     <p className="meta">
-                      <strong>You should still be able to hear your tinnitus.</strong> If it disappears
-                      completely, the level is too high — complete masking prevents habituation, which is the
-                      thing we are actually trying to achieve.
+                      <Trans i18nKey="therapy.player.maskingWarning" components={[<strong key="0" />]} />
                     </p>
                   </Panel>
 
                   <div className="row">
                     <button type="button" className="btn btn--primary" onClick={finishPlaying}>
                       <IconStop size={15} />
-                      Finish session
+                      {t("therapy.player.finish")}
                     </button>
                     <button
                       type="button"
@@ -500,10 +510,10 @@ export default function Therapy() {
                         stopPlayback();
                         setPhase("idle");
                         setBlock(null);
-                        toast("Stopped. Nothing was logged.", "info");
+                        toast(t("therapy.stopped"), "info");
                       }}
                     >
-                      Stop — this is uncomfortable
+                      {t("therapy.player.stopUncomfortable")}
                     </button>
                   </div>
                 </div>
@@ -512,24 +522,24 @@ export default function Therapy() {
               {/* -- post rating ---------------------------------------------- */}
               {phase === "post" && (
                 <div className="stack stack-4">
-                  <span className="label label--signal">How is it now?</span>
+                  <span className="label label--signal">{t("therapy.post.howIsItNow")}</span>
                   <Fader
-                    label="Loudness after the session"
+                    label={t("therapy.post.loudnessAfter")}
                     value={postVas}
                     min={0}
                     max={10}
                     step={0.5}
                     onChange={setPostVas}
-                    lowLabel="silent"
-                    highLabel="extremely loud"
+                    lowLabel={t("therapy.pre.silent")}
+                    highLabel={t("therapy.pre.extremelyLoud")}
                     tone="data"
                   />
 
                   <div className="row" style={{ gap: "var(--s8)" }}>
-                    <Readout label="Before" value={preVas.toFixed(1)} size="sm" />
-                    <Readout label="After" value={postVas.toFixed(1)} size="sm" />
+                    <Readout label={t("therapy.post.before")} value={preVas.toFixed(1)} size="sm" />
+                    <Readout label={t("therapy.post.after")} value={postVas.toFixed(1)} size="sm" />
                     <Readout
-                      label="Change"
+                      label={t("therapy.post.change")}
                       value={fmt.signed(postVas - preVas, 1)}
                       size="md"
                       tone={postVas < preVas ? "ok" : postVas > preVas ? "crit" : undefined}
@@ -538,10 +548,7 @@ export default function Therapy() {
 
                   {postVas > preVas + 0.5 && (
                     <Panel tone="crit" tight>
-                      <p className="meta">
-                        Your tinnitus is louder after this session. That is worth reporting — it may mean the
-                        level or the modality is wrong for you. Your clinician will see this in your session log.
-                      </p>
+                      <p className="meta">{t("therapy.post.louderWarning")}</p>
                     </Panel>
                   )}
 
@@ -551,10 +558,10 @@ export default function Therapy() {
                       className="btn btn--primary"
                       onClick={() => logSession(elapsed >= targetSeconds * 0.85)}
                     >
-                      Save session
+                      {t("therapy.post.save")}
                     </button>
                     <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPhase("idle")}>
-                      Discard
+                      {t("therapy.post.discard")}
                     </button>
                   </div>
                 </div>
@@ -562,13 +569,13 @@ export default function Therapy() {
             </div>
 
             <div className="stack stack-4">
-              <Panel title="This block" tight headPlain tone="sunken">
+              <Panel title={t("therapy.block.title")} tight headPlain tone="sunken">
                 <div className="stack stack-2">
                   <p className="meta">{block.goal}</p>
                   {block.evidence && (
                     <>
                       <div className="tickrule" />
-                      <span className="label">Evidence</span>
+                      <span className="label">{t("therapy.block.evidence")}</span>
                       <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
                         {block.evidence}
                       </p>
@@ -583,10 +590,10 @@ export default function Therapy() {
                 </div>
               </Panel>
 
-              <Panel title="Synthesis" tight headPlain>
+              <Panel title={t("therapy.block.synthesis")} tight headPlain>
                 <div className="stack stack-1">
                   <div className="row row--between">
-                    <span className="meta">Generator</span>
+                    <span className="meta">{t("therapy.block.generator")}</span>
                     <span className="mono" style={{ fontSize: "var(--fs-micro)" }}>
                       {block.engine}
                     </span>
@@ -615,7 +622,7 @@ export default function Therapy() {
           <div className="grid grid-4">
             <Panel tight>
               <Readout
-                label="28-day adherence"
+                label={t("therapy.stats.adherence")}
                 value={fmt.pct100(adherence.data?.adherence_pct)}
                 size="md"
                 tone={
@@ -625,21 +632,24 @@ export default function Therapy() {
                       ? "warn"
                       : "crit"
                 }
-                note={`${adherence.data?.sessions ?? 0} sessions on ${adherence.data?.days_active ?? 0} days`}
+                note={t("therapy.stats.adherenceNote", {
+                  sessions: adherence.data?.sessions ?? 0,
+                  days: adherence.data?.days_active ?? 0,
+                })}
               />
             </Panel>
             <Panel tight>
               <Readout
-                label="Most effective"
+                label={t("therapy.stats.mostEffective")}
                 value={adherence.data?.best_modality ? fmt.titleCase(adherence.data.best_modality) : "—"}
                 size="sm"
                 tone="ok"
-                note="by measured relief"
+                note={t("therapy.stats.byRelief")}
               />
             </Panel>
             <Panel tight>
               <Readout
-                label="Delivery level"
+                label={t("therapy.stats.deliveryLevel")}
                 value={fmt.db(level.target_sensation_level_db, 1)}
                 unit="dB SL"
                 size="md"
@@ -651,7 +661,7 @@ export default function Therapy() {
                       <>
                         {" · "}
                         <Link to="/assessment" style={{ color: "var(--warn-ink)" }}>
-                          level your headphones to deliver this
+                          {t("therapy.stats.levelHeadphones")}
                         </Link>
                       </>
                     )}
@@ -661,17 +671,17 @@ export default function Therapy() {
             </Panel>
             <Panel tight>
               <Readout
-                label="Output cap"
+                label={t("therapy.stats.outputCap")}
                 value={guardrails.absolute_output_cap_db_spl ?? "—"}
                 unit="dB SPL"
                 size="md"
-                note="hard limit"
+                note={t("therapy.stats.hardLimit")}
               />
             </Panel>
           </div>
 
           {Object.entries(grouped).map(([schedule, blocks]) => (
-            <Panel key={schedule} title={SCHEDULE_LABEL[schedule] ?? schedule} bracketed>
+            <Panel key={schedule} title={scheduleLabel(t, schedule)} bracketed>
               <div className="grid grid-auto" style={{ ["--min" as string]: "320px" }}>
                 {blocks.map((item) => (
                   <Panel key={item.id} tone="sunken" tight>
@@ -694,7 +704,7 @@ export default function Therapy() {
                         onClick={() => beginBlock(item)}
                       >
                         <IconPlay size={13} />
-                        Start
+                        {t("therapy.block.start")}
                       </button>
                     </div>
                   </Panel>
@@ -703,7 +713,7 @@ export default function Therapy() {
             </Panel>
           ))}
 
-          <Panel title="Why this plan" bracketed>
+          <Panel title={t("therapy.why")} bracketed>
             <ol className="stack stack-2" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)" }}>
               {plan.rationale.map((reason, i) => (
                 <li key={i}>{reason}</li>
@@ -711,7 +721,7 @@ export default function Therapy() {
             </ol>
           </Panel>
 
-          <Panel title="Safety rules" tone="warn">
+          <Panel title={t("therapy.safety")} tone="warn">
             <ul className="stack stack-1" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-small)" }}>
               {(guardrails.stop_rules ?? []).map((rule: string, i: number) => (
                 <li key={i}>{rule}</li>
@@ -725,16 +735,16 @@ export default function Therapy() {
           </Panel>
 
           {adherence.data?.by_modality && Object.keys(adherence.data.by_modality).length > 0 && (
-            <Panel title="What has worked for you" bracketed>
+            <Panel title={t("therapy.worked.title")} bracketed>
               <div className="scroll-x">
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Modality</th>
-                      <th className="num">Sessions</th>
-                      <th className="num">Minutes</th>
-                      <th className="num">Completed</th>
-                      <th className="num">Mean relief</th>
+                      <th>{t("therapy.worked.modality")}</th>
+                      <th className="num">{t("therapy.worked.sessions")}</th>
+                      <th className="num">{t("therapy.worked.minutes")}</th>
+                      <th className="num">{t("therapy.worked.completed")}</th>
+                      <th className="num">{t("therapy.worked.meanRelief")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -765,10 +775,7 @@ export default function Therapy() {
                   </tbody>
                 </table>
               </div>
-              <p className="meta" style={{ marginTop: "var(--s3)" }}>
-                Mean relief is the average drop in your loudness rating from before to after a session. "Adapt to
-                my response" reallocates time toward what actually moves your numbers.
-              </p>
+              <p className="meta" style={{ marginTop: "var(--s3)" }}>{t("therapy.worked.note")}</p>
             </Panel>
           )}
         </>
@@ -804,6 +811,7 @@ function SpectrumModal({
   pitchHz: number | null;
   program: TherapyBlock[];
 }) {
+  const { t } = useTranslation();
   const notchBlock = program.find((b) => b.params?.notchHz);
   const notchHz = notchBlock ? Number(notchBlock.params.notchHz) : pitchHz;
   const width = notchBlock ? Number(notchBlock.params.notchWidthOctaves ?? 0.5) : 0.5;
@@ -825,23 +833,23 @@ function SpectrumModal({
   const verification = spectrum.data?.verification ?? {};
 
   return (
-    <Modal open={open} onClose={onClose} title="Spectrum verification">
+    <Modal open={open} onClose={onClose} title={t("therapy.spectrum.title")}>
       {!notchHz ? (
-        <p className="meta">
-          Your plan does not include a notched block, so there is no notch to verify. That happens when the
-          percept is broadband or the pitch match was not reliable enough to place one.
-        </p>
+        <p className="meta">{t("therapy.spectrum.noNotch")}</p>
       ) : spectrum.loading ? (
-        <Loading label="Computing filter response" />
+        <Loading label={t("therapy.spectrum.computing")} />
       ) : spectrum.error ? (
         <ErrorState error={spectrum.error} retry={spectrum.reload} />
-      ) : (
+      ) : !spectrum.data ? null : (
+        // The `!spectrum.data` guard is load-bearing, not defensive padding.
+        // JSX children are evaluated eagerly, so this body runs even while the
+        // modal is closed — and while closed the fetch short-circuits to
+        // `Promise.resolve(null)`, leaving `loading: false`, `error: null` and
+        // `data: null`. Without the guard, every patient whose plan contains a
+        // notched block threw `Cannot read properties of null` on opening the
+        // therapy screen.
         <div className="stack stack-4">
-          <p className="meta">
-            This is the actual delivered spectrum, computed server-side with the same biquad coefficients your
-            browser instantiates. The dip is deliberate: withdrawing energy at your tinnitus frequency is the
-            mechanism of notched therapy.
-          </p>
+          <p className="meta">{t("therapy.spectrum.intro")}</p>
 
           <SpectrumChart
             frequencies={spectrum.data.frequencies_hz}
@@ -849,42 +857,52 @@ function SpectrumModal({
             tinnitusHz={pitchHz}
             height={230}
             series={[
-              { label: "Delivered", values: spectrum.data.delivered_db, color: "var(--signal)", fill: true },
-              { label: "Filter", values: spectrum.data.filter_db, color: "var(--data)", dashed: true },
+              {
+                label: t("therapy.spectrum.delivered"),
+                values: spectrum.data.delivered_db,
+                color: "var(--signal)",
+                fill: true,
+              },
+              {
+                label: t("therapy.spectrum.filter"),
+                values: spectrum.data.filter_db,
+                color: "var(--data)",
+                dashed: true,
+              },
             ]}
           />
           <ChartLegend
             items={[
-              { label: "Delivered spectrum", color: "var(--signal)" },
-              { label: "Filter response", color: "var(--data)", dashed: true },
+              { label: t("therapy.spectrum.deliveredSpectrum"), color: "var(--signal)" },
+              { label: t("therapy.spectrum.filterResponse"), color: "var(--data)", dashed: true },
             ]}
           />
 
           <div className="grid grid-2">
             <Readout
-              label="Attenuation at your pitch"
+              label={t("therapy.spectrum.attenuation")}
               value={fmt.db(verification.achieved_attenuation_db, 1)}
               unit="dB"
               size="md"
               tone={verification.meets_target ? "ok" : "warn"}
             />
             <Readout
-              label="Achieved notch width"
+              label={t("therapy.spectrum.achievedWidth")}
               value={fmt.num(verification.achieved_width_octaves, 2)}
               unit="oct"
               size="md"
               tone="data"
-              note={`requested ${width} oct`}
+              note={t("therapy.spectrum.requestedWidth", { width })}
             />
             <Readout
-              label="Energy left in the notch"
+              label={t("therapy.spectrum.residualEnergy")}
               value={fmt.num(verification.residual_energy_in_notch_pct, 3)}
               unit="%"
               size="sm"
               tone="ok"
             />
             <Readout
-              label="Notch edges"
+              label={t("therapy.spectrum.notchEdges")}
               value={
                 verification.notch_edges_hz
                   ? `${fmt.hz(verification.notch_edges_hz[0])}–${fmt.hz(verification.notch_edges_hz[1])}`
@@ -895,16 +913,16 @@ function SpectrumModal({
             />
           </div>
 
-          <Disclosure summary="Filter chain">
+          <Disclosure summary={t("therapy.spectrum.filterChain")}>
             <div className="scroll-x">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Stage</th>
-                    <th>Type</th>
-                    <th className="num">Frequency</th>
+                    <th>{t("therapy.spectrum.stage")}</th>
+                    <th>{t("therapy.spectrum.type")}</th>
+                    <th className="num">{t("therapy.spectrum.frequency")}</th>
                     <th className="num">Q</th>
-                    <th className="num">Gain</th>
+                    <th className="num">{t("therapy.spectrum.gain")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -921,9 +939,7 @@ function SpectrumModal({
               </table>
             </div>
             <p className="meta" style={{ marginTop: "var(--s2)" }}>
-              Three cascaded peaking sections reach 40 dB of attenuation. The per-stage Q is solved numerically so
-              the <em>composite</em> width matches the prescription — cascading sections at the target width
-              produces a notch roughly three times too wide.
+              <Trans i18nKey="therapy.spectrum.chainNote" components={[<em key="0" />]} />
             </p>
           </Disclosure>
         </div>

@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { engine } from "../../audio/engine";
 import { ThresholdTracker, shouldInsertCatchTrial, type Ear, type TrackerResult } from "../../audio/procedures";
 import { Audiogram } from "../../components/charts";
@@ -71,6 +72,7 @@ export default function Audiometry({
   onComplete(result: AudiometryResult): void;
   initialAudiogram?: Record<string, Record<string, number>>;
 }) {
+  const { t } = useTranslation();
   const [ear, setEar] = useState<Ear>("right");
   const [stepIndex, setStepIndex] = useState(0);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -228,28 +230,32 @@ export default function Audiometry({
   function complete() {
     const agreement =
       retest.first !== null && retest.second !== null ? Math.abs(retest.first - retest.second) : null;
+    // The reliability notes are written in the patient's language and stored on
+    // the assessment as prose. They are a *narrative* for the report, not scored
+    // data — the numbers they describe (`falsePositives`, `retestAgreementDb`,
+    // `reliable`) travel alongside them as structured fields, so a clinician
+    // reading the record in a different language still has the machine-readable
+    // version to work from.
     const notes: string[] = [];
     if (falsePositives > 0) {
       notes.push(
-        `${falsePositives} false-positive response${falsePositives > 1 ? "s" : ""} on ${catchTrials} silent catch trials — the patient responded when no tone was presented.`
+        t("audiometry.notes.falsePositives", { count: falsePositives, trials: catchTrials })
       );
     }
     if (agreement !== null && agreement > 10) {
-      notes.push(`1 kHz retest differed by ${agreement} dB (limit 10 dB) — thresholds are not reproducible.`);
+      notes.push(t("audiometry.notes.retestDiffered", { db: agreement }));
     }
     const unreliable = results.filter((r) => !r.reliable);
     if (unreliable.length) {
-      notes.push(`${unreliable.length} frequenc${unreliable.length > 1 ? "ies" : "y"} did not converge normally.`);
+      notes.push(t("audiometry.notes.notConverged", { count: unreliable.length }));
     }
-    if (!notes.length) notes.push("Catch trials clean and 1 kHz retest within 10 dB — thresholds are reproducible.");
+    if (!notes.length) notes.push(t("audiometry.notes.clean"));
 
     const extras = extraFreqs.left.length + extraFreqs.right.length;
     notes.push(
       extras
-        ? `${extras} inter-octave frequenc${extras > 1 ? "ies" : "y"} added because adjacent octaves `
-          + `differed by ${INTER_OCTAVE_GAP_DB} dB or more (BSA recommended procedure).`
-        : "No inter-octave testing indicated — adjacent octaves were within "
-          + `${INTER_OCTAVE_GAP_DB} dB throughout.`
+        ? t("audiometry.notes.interOctaveAdded", { count: extras, gap: INTER_OCTAVE_GAP_DB })
+        : t("audiometry.notes.interOctaveNone", { gap: INTER_OCTAVE_GAP_DB })
     );
 
     onComplete({
@@ -276,25 +282,33 @@ export default function Audiometry({
           <div className="row row--between" style={{ marginBottom: "var(--s5)" }}>
             <div className="row row--tight">
               <Chip tone={ear === "right" ? "crit" : "info"} dot>
-                {ear} ear
+                {t(ear === "left" ? "audiometry.leftEar" : "audiometry.rightEar")}
               </Chip>
               <Chip tone="ghost">
-                {isRetestStep ? "1 kHz recheck" : `${doneSteps + 1} of ${totalSteps}`}
+                {isRetestStep
+                  ? t("audiometry.retestChip")
+                  : t("audiometry.stepOf", { current: doneSteps + 1, total: totalSteps })}
               </Chip>
               {isInterOctave && (
-                <Chip tone="warn" title="Added because adjacent octaves differed by 20 dB or more">
-                  extra frequency
+                <Chip tone="warn" title={t("audiometry.interOctaveTitle", { gap: INTER_OCTAVE_GAP_DB })}>
+                  {t("audiometry.extraFrequency")}
                 </Chip>
               )}
-              {phase === "presenting" && !isCatchTrial && <Chip tone="signal" live>tone playing</Chip>}
-              {phase === "presenting" && isCatchTrial && <Chip tone="ghost">listening…</Chip>}
+              {phase === "presenting" && !isCatchTrial && (
+                <Chip tone="signal" live>
+                  {t("audiometry.tonePlaying")}
+                </Chip>
+              )}
+              {phase === "presenting" && isCatchTrial && (
+                <Chip tone="ghost">{t("audiometry.listening")}</Chip>
+              )}
             </div>
             <span className="mono meta">{progress}%</span>
           </div>
 
           <div className="center stack stack-5" style={{ paddingBlock: "var(--s6)" }}>
             <Readout
-              label="Test frequency"
+              label={t("audiometry.testFrequency")}
               value={freq >= 1000 ? `${freq / 1000}` : freq}
               unit={freq >= 1000 ? "kHz" : "Hz"}
               size="lg"
@@ -303,7 +317,7 @@ export default function Audiometry({
 
             <div>
               <span className="label center" style={{ marginBottom: "var(--s2)" }}>
-                Presenting at
+                {t("audiometry.presentingAt")}
               </span>
               <Readout
                 label=""
@@ -315,13 +329,14 @@ export default function Audiometry({
             </div>
 
             {phase === "idle" && (
-              <div className="stack stack-3" style={{ maxWidth: "44ch", marginInline: "auto" }}>
+              <div className="stack stack-3" style={{ maxWidth: "32em", marginInline: "auto" }}>
                 <p style={{ fontSize: "var(--fs-small)" }}>
-                  Press the button <strong>every time you hear a tone</strong>, however faint — even if you are
-                  not completely sure. The tones will come at unpredictable intervals and some will be very quiet.
+                  <Trans i18nKey="audiometry.instruction" components={[<strong key="0" />]} />
                 </p>
                 <button type="button" className="btn btn--primary btn--lg" onClick={start}>
-                  Start {ear} ear at {freq >= 1000 ? `${freq / 1000} kHz` : `${freq} Hz`}
+                  {t(ear === "left" ? "audiometry.startLeft" : "audiometry.startRight", {
+                    freq: freq >= 1000 ? `${freq / 1000} kHz` : `${freq} Hz`,
+                  })}
                 </button>
               </div>
             )}
@@ -335,17 +350,24 @@ export default function Audiometry({
                   onClick={respond}
                   disabled={phase !== "presenting"}
                 >
-                  {responded ? <><IconCheck size={15} />Response recorded</> : "I hear it"}
+                  {responded ? (
+                    <>
+                      <IconCheck size={15} />
+                      {t("audiometry.responseRecorded")}
+                    </>
+                  ) : (
+                    t("audiometry.iHearIt")
+                  )}
                 </button>
                 <p className="meta">
-                  or press <Kbd>Space</Kbd>
+                  <Trans i18nKey="audiometry.orPressSpace" components={[<Kbd key="0" />]} />
                 </p>
                 <div className="row" style={{ justifyContent: "center" }}>
                   <button type="button" className="btn btn--sm btn--ghost" onClick={stop}>
-                    Pause
+                    {t("audiometry.pause")}
                   </button>
                   <button type="button" className="btn btn--sm btn--ghost" onClick={skipFrequency}>
-                    Skip this frequency
+                    {t("audiometry.skipFrequency")}
                   </button>
                 </div>
               </div>
@@ -354,10 +376,10 @@ export default function Audiometry({
             {phase === "done" && (
               <div className="stack stack-3">
                 <Chip tone="ok" dot>
-                  both ears complete
+                  {t("audiometry.bothComplete")}
                 </Chip>
                 <button type="button" className="btn btn--primary btn--lg" onClick={complete}>
-                  Save audiogram and continue
+                  {t("audiometry.saveAndContinue")}
                 </button>
               </div>
             )}
@@ -368,12 +390,16 @@ export default function Audiometry({
               <hr className="rule" />
               <div className="row row--between">
                 <span className="meta">
-                  Presentation {(tracker.current?.presentationCount ?? 0) + 1} at this frequency
+                  {t("audiometry.presentationCount", {
+                    count: (tracker.current?.presentationCount ?? 0) + 1,
+                  })}
                 </span>
                 <span className="meta">
-                  Catch trials: {catchTrials}
+                  {t("audiometry.catchTrials", { count: catchTrials })}
                   {falsePositives > 0 && (
-                    <span style={{ color: "var(--crit-ink)" }}> · {falsePositives} false positive</span>
+                    <span style={{ color: "var(--crit-ink)" }}>
+                      {t("audiometry.falsePositiveSuffix", { count: falsePositives })}
+                    </span>
                   )}
                 </span>
               </div>
@@ -383,60 +409,59 @@ export default function Audiometry({
 
         {/* -- live audiogram + reliability ----------------------------------- */}
         <div className="stack stack-4">
-          <Panel title="Live audiogram" tight headPlain>
+          <Panel title={t("audiometry.liveAudiogram")} tight headPlain>
             <Audiogram audiogram={audiogram} height={280} showLegend />
           </Panel>
 
-          <Panel title="Reliability" tight headPlain>
+          <Panel title={t("audiometry.reliability")} tight headPlain>
             <div className="stack stack-2">
               <div className="row row--between">
-                <span className="meta">Catch trials</span>
+                <span className="meta">{t("audiometry.catchTrialsLabel")}</span>
                 <span className="mono" style={{ fontSize: "var(--fs-small)" }}>
-                  {falsePositives}/{catchTrials} false
+                  {t("audiometry.falseOf", { false: falsePositives, total: catchTrials })}
                 </span>
               </div>
               <div className="row row--between">
-                <span className="meta">1 kHz retest</span>
+                <span className="meta">{t("audiometry.retestLabel")}</span>
                 <span className="mono" style={{ fontSize: "var(--fs-small)" }}>
                   {retest.first !== null && retest.second !== null
                     ? `${Math.abs(retest.first - retest.second)} dB`
                     : retest.first !== null
-                      ? "pending"
+                      ? t("audiometry.pending")
                       : "—"}
                 </span>
               </div>
               <div className="row row--between">
-                <span className="meta">Frequencies done</span>
+                <span className="meta">{t("audiometry.frequenciesDone")}</span>
                 <span className="mono" style={{ fontSize: "var(--fs-small)" }}>
                   {results.length}/{totalSteps}
                 </span>
               </div>
               <div className="row row--between">
-                <span className="meta">Extra frequencies</span>
+                <span className="meta">{t("audiometry.extraFrequencies")}</span>
                 <span className="mono" style={{ fontSize: "var(--fs-small)" }}>
-                  {extraFreqs.right.length + extraFreqs.left.length || "none"}
+                  {extraFreqs.right.length + extraFreqs.left.length || t("audiometry.none")}
                 </span>
               </div>
               <p className="meta dim" style={{ marginTop: "var(--s2)" }}>
-                Silent catch trials are inserted periodically. A response to silence means guessing, and the
-                report will say so.
+                {t("audiometry.catchNote")}
               </p>
               <p className="meta dim">
-                We test octave frequencies as standard and only add 3 or 6 kHz if your thresholds jump by
-                20 dB or more between neighbours — the point where a dip could otherwise be missed.
+                {t("audiometry.interOctaveNote", { gap: INTER_OCTAVE_GAP_DB })}
               </p>
             </div>
           </Panel>
 
           {phase === "done" && results.some((r) => !r.reliable) && (
             <Panel tone="warn" tight>
-              <span className="label">Frequencies to repeat</span>
+              <span className="label">{t("audiometry.repeatTitle")}</span>
               <ul style={{ margin: "var(--s2) 0 0", paddingLeft: "var(--s5)", fontSize: "var(--fs-tiny)" }}>
                 {results
                   .filter((r) => !r.reliable)
                   .map((r, i) => (
                     <li key={i}>
-                      {r.ear} {r.freq} Hz — {r.note}
+                      {t(r.ear === "left" ? "audiometry.leftEar" : "audiometry.rightEar")} {r.freq} Hz —{" "}
+                      {r.note}
                     </li>
                   ))}
               </ul>

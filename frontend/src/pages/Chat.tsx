@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError, type ChatReply } from "../api/client";
 import { useSession } from "../state/session";
 import { Chip, Loading, Panel, RichText, fmt, useAsync } from "../components/ui";
@@ -30,18 +31,20 @@ interface Message {
   created_at?: string;
 }
 
-const STARTERS = [
-  "What do my results actually mean?",
-  "I cannot sleep, it is so much louder at night",
-  "Will this ever get better?",
-  "Help me calm down, I feel panicky",
-  "Why does my therapy have a silent gap in it?",
-  "Does caffeine make tinnitus worse?",
-];
+/**
+ * Six conversation openers, held in the translation files under
+ * `chat.starters.<index>`.
+ *
+ * These are *sent to the backend as the message text*, so the starter a Tamil
+ * reader taps arrives at the assistant in Tamil. That is deliberate and it is
+ * what makes the reply come back in Tamil too: the engine's language detector
+ * reads the message body, with the `locale` parameter as its fallback.
+ */
+const STARTER_COUNT = 6;
 
 export default function Chat() {
+  const { t } = useTranslation();
   const locale = useSession((s) => s.locale);
-  const setLocale = useSession((s) => s.setLocale);
   const toast = useSession((s) => s.toast);
 
   const meta = useAsync(() => api.chat.meta(), []);
@@ -100,7 +103,7 @@ export default function Chat() {
       ]);
       if (reply.safety_flag) {
         setCrisis(reply);
-        toast("Your clinical team has been notified.", "crit");
+        toast(t("chat.notified"), "crit");
       }
       if (reply.note) toast(reply.note, "info");
     } catch (error) {
@@ -111,8 +114,8 @@ export default function Chat() {
           role: "assistant",
           content:
             error instanceof ApiError
-              ? `I could not reach the service: ${error.message}`
-              : "I could not reach the service. Please try again.",
+              ? t("errors.networkNamed", { message: error.message })
+              : t("errors.network"),
         },
       ]);
     } finally {
@@ -124,42 +127,45 @@ export default function Chat() {
     try {
       await api.chat.clear();
       await history.reload();
-      toast("Conversation cleared. Safety disclosures are retained in your clinical record.", "info");
+      toast(t("chat.cleared"), "info");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not clear history.", "crit");
+      toast(error instanceof ApiError ? error.message : t("chat.clearFailed"), "crit");
     }
   }
-
-  const languages: { code: string; name: string; native: string }[] = meta.data?.languages ?? [];
 
   return (
     <div className="stack stack-5">
       <header className="row row--between">
         <div className="stack stack-1">
-          <span className="label label--signal">Support</span>
-          <h1>Everyday Assistant Companion</h1>
+          <span className="label label--signal">{t("chat.label")}</span>
+          <h1>{t("chat.title")}</h1>
           <p className="meta">
-            Available any hour · {meta.data?.engine === "claude+rules" ? "Claude with deterministic safety routing" : "offline rule engine"}
+            {t("chat.availability", {
+              engine: t(meta.data?.engine === "claude+rules" ? "chat.engineClaude" : "chat.engineRules"),
+            })}
           </p>
           {/* The "What this is" card that used to carry this is gone, but the
               disclaimer is not optional on a screen that answers clinical
-              questions — it moves here rather than disappearing with the card. */}
-          <p className="meta dim" style={{ maxWidth: "72ch" }}>
-            {meta.data?.disclaimer ??
-              "Education and support. It does not diagnose or prescribe, and it does not replace your audiologist."}
+              questions — it moves here rather than disappearing with the card.
+
+              The server's own disclaimer is not used when it would arrive in a
+              language the reader did not ask for: the API returns it in English
+              only, so the translated copy wins and the server text stays as the
+              fallback for an English reader. */}
+          <p className="meta dim" style={{ maxWidth: "72em" }}>
+            {locale === "en" ? meta.data?.disclaimer ?? t("chat.disclaimer") : t("chat.disclaimer")}
           </p>
+          <p className="meta dim">{t("chat.languageNote")}</p>
         </div>
         <div className="row row--tight">
-          <select className="select" style={{ width: "auto" }} value={locale} onChange={(e) => setLocale(e.target.value)}>
-            {languages.map((language) => (
-              <option key={language.code} value={language.code}>
-                {language.native}
-              </option>
-            ))}
-          </select>
+          {/* The per-screen language dropdown that used to sit here is gone. It
+              set a *chat* language independent of the interface language, which
+              meant the page could be in English while replies came back in
+              Tamil. There is now one language for the whole application, chosen
+              in the top bar, and this screen follows it. */}
           {messages.length > 0 && (
             <button type="button" className="btn btn--sm btn--ghost" onClick={clearHistory}>
-              Clear
+              {t("chat.clear")}
             </button>
           )}
         </div>
@@ -167,27 +173,25 @@ export default function Chat() {
 
       {/* -- pinned crisis resources ---------------------------------------- */}
       {crisis && crisis.crisis_resources.length > 0 && (
-        <Panel tone="crit" title="Please reach out to a person now" bracketed>
+        <Panel tone="crit" title={t("chat.crisis.pinnedTitle")} bracketed>
           <div className="stack stack-3">
-            <p style={{ fontSize: "var(--fs-small)" }}>
-              These lines are staffed by people who do this every day. You do not need to be in crisis to call
-              one.
-            </p>
+            <p style={{ fontSize: "var(--fs-small)" }}>{t("chat.crisis.pinnedLead")}</p>
             <div className="grid grid-2">
               {crisis.crisis_resources.map((resource) => (
                 <div key={resource.name} className="stack stack-1">
-                  <strong style={{ fontSize: "var(--fs-small)" }}>{resource.name}</strong>
+                  <strong style={{ fontSize: "var(--fs-small)" }}>
+                    {t(`chat.resource.${resource.name}`, { defaultValue: resource.name })}
+                  </strong>
                   <span className="mono" style={{ fontSize: "var(--fs-body)", color: "var(--crit-ink)", fontWeight: 700 }}>
                     {resource.contact}
                   </span>
-                  <span className="meta dim">{resource.region}</span>
+                  <span className="meta dim">
+                    {t(`chat.region.${resource.region}`, { defaultValue: resource.region })}
+                  </span>
                 </div>
               ))}
             </div>
-            <p className="meta">
-              Your audiology team has been alerted and a clinician will contact you. If you are in immediate
-              danger, call your local emergency number.
-            </p>
+            <p className="meta">{t("chat.crisis.pinnedFoot")}</p>
           </div>
         </Panel>
       )}
@@ -200,23 +204,25 @@ export default function Chat() {
           62vh cap — so the page does not grow, it only stops being narrow. */}
       <Panel flush bracketed className="chatpanel">
         <div className="chatpanel__log">
-            {history.loading && <Loading label="Loading conversation" rows={2} />}
+            {history.loading && <Loading label={t("chat.loadingConversation")} rows={2} />}
 
             {!history.loading && messages.length === 0 && (
               <div className="stack stack-4" style={{ paddingBlock: "var(--s6)" }}>
                 <div className="stack stack-2">
-                  <span className="label label--signal">Where would you like to start?</span>
-                  <p className="meta" style={{ maxWidth: "58ch" }}>
-                    I know your assessment results and your therapy plan, so I can answer about your own numbers
-                    rather than in generalities. I am not a doctor and I will tell you when something needs one.
+                  <span className="label label--signal">{t("chat.whereToStart")}</span>
+                  <p className="meta" style={{ maxWidth: "58em" }}>
+                    {t("chat.emptyBody")}
                   </p>
                 </div>
                 <div className="stack stack-2">
-                  {STARTERS.map((starter) => (
-                    <button key={starter} type="button" className="option" onClick={() => send(starter)}>
-                      <span>{starter}</span>
-                    </button>
-                  ))}
+                  {Array.from({ length: STARTER_COUNT }, (_, i) => {
+                    const starter = t(`chat.starters.${i}`);
+                    return (
+                      <button key={i} type="button" className="option" onClick={() => send(starter)}>
+                        <span>{starter}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -226,7 +232,9 @@ export default function Chat() {
                 key={message.id}
                 className={`msg fade-in ${message.role === "user" ? "msg--user" : ""} ${message.safety ? "msg--crisis" : ""}`}
               >
-                <span className="msg__avatar">{message.role === "user" ? "You" : "ES"}</span>
+                <span className="msg__avatar">
+                  {message.role === "user" ? t("common.youLabel") : t("common.assistantInitials")}
+                </span>
                 <div className="stack stack-2" style={{ minWidth: 0 }}>
                   <div className="msg__body">
                     <RichText text={message.content} />
@@ -242,7 +250,7 @@ export default function Chat() {
 
                   {message.distortions && message.distortions.length > 0 && (
                     <Panel tone="info" tight>
-                      <span className="label">Thinking patterns detected</span>
+                      <span className="label">{t("chat.distortions")}</span>
                       <div className="stack stack-2" style={{ marginTop: "var(--s2)" }}>
                         {message.distortions.map((d) => (
                           <div key={d.key} className="stack stack-1">
@@ -274,9 +282,9 @@ export default function Chat() {
 
             {busy && (
               <div className="msg">
-                <span className="msg__avatar">ES</span>
+                <span className="msg__avatar">{t("common.assistantInitials")}</span>
                 <div className="msg__body">
-                  <span className="meta">Thinking…</span>
+                  <span className="meta">{t("common.thinking")}</span>
                 </div>
               </div>
             )}
@@ -296,12 +304,12 @@ export default function Chat() {
               className="input"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Type in any of the supported languages…"
+              placeholder={t("chat.placeholder")}
               disabled={busy}
-              aria-label="Message"
+              aria-label={t("chat.messageLabel")}
             />
             <button type="submit" className="btn btn--primary" disabled={busy || !draft.trim()}>
-              Send
+              {t("chat.send")}
             </button>
           </form>
         </div>
@@ -351,13 +359,29 @@ function TopicRow({
   topics: { key: string; title: string; summary: string }[];
   onAsk(text: string): void;
 }) {
+  const { t } = useTranslation();
   if (topics.length === 0) return null;
+
+  /**
+   * The API serves these in English. They are translated here by their stable
+   * `key` rather than on the server, which keeps `/api/chat/meta` a single
+   * language-agnostic response and means a topic the backend adds later still
+   * renders — in English — instead of disappearing.
+   *
+   * The *translated* title is what gets sent as the message. That is the point:
+   * the assistant's language detector reads the message body, so a Tamil reader
+   * tapping a topic gets a Tamil question and a Tamil answer.
+   */
+  const topicTitle = (topic: { key: string; title: string }) =>
+    t(`chat.topicItems.${topic.key}.title`, { defaultValue: topic.title });
+  const topicSummary = (topic: { key: string; summary: string }) =>
+    t(`chat.topicItems.${topic.key}.summary`, { defaultValue: topic.summary });
   return (
     <Panel bracketed>
       <div className="row row--tight row--nowrap" style={{ marginBottom: "var(--s4)" }}>
         <IconSpark size={16} style={{ color: "var(--signal-ink)", flex: "none" }} />
-        <span className="label">Things I can explain</span>
-        <span className="meta">Tap one to ask it</span>
+        <span className="label">{t("chat.topics.title")}</span>
+        <span className="meta">{t("chat.topics.tapToAsk")}</span>
       </div>
       <div className="topicrow">
         {topics.map((topic) => (
@@ -365,12 +389,12 @@ function TopicRow({
             key={topic.key}
             type="button"
             className="topic"
-            onClick={() => onAsk(topic.title)}
-            aria-label={`Ask about ${topic.title}`}
+            onClick={() => onAsk(topicTitle(topic))}
+            aria-label={t("chat.topics.ask", { title: topicTitle(topic) })}
           >
             <span style={{ minWidth: 0, flex: 1 }}>
-              <span className="topic__title">{topic.title}</span>
-              <span className="topic__sub">{topic.summary}</span>
+              <span className="topic__title">{topicTitle(topic)}</span>
+              <span className="topic__sub">{topicSummary(topic)}</span>
             </span>
             <IconChevronRight size={15} className="topic__go" />
           </button>
@@ -390,6 +414,7 @@ function TopicRow({
  * fill, so they cannot be mistaken for the cards above them.
  */
 function CrisisPanel({ resources }: { resources: { region: string; name: string; contact: string }[] }) {
+  const { t } = useTranslation();
   if (resources.length === 0) return null;
   return (
     <Panel tone="crit" bracketed>
@@ -399,10 +424,10 @@ function CrisisPanel({ resources }: { resources: { region: string; name: string;
         </span>
         <div style={{ minWidth: 0 }}>
           <span className="label" style={{ color: "var(--crit-ink)" }}>
-            If you need someone now
+            {t("chat.crisis.panelTitle")}
           </span>
           <span className="meta" style={{ display: "block" }}>
-            Free, confidential, any hour. You do not need to be in crisis to call one.
+            {t("chat.crisis.panelSub")}
           </span>
         </div>
       </div>
@@ -413,8 +438,15 @@ function CrisisPanel({ resources }: { resources: { region: string; name: string;
           return (
             <div key={`${resource.name}-${resource.contact}`} className="crisis-line">
               <span style={{ minWidth: 0 }}>
-                <span className="crisis-line__name">{resource.name}</span>
-                <span className="crisis-line__region">{resource.region}</span>
+                {/* Helpline names are proper nouns — "Tele-MANAS", "Samaritans",
+                    "AASRA" — and stay as issued. Only the generic entries and
+                    the region label are translated. */}
+                <span className="crisis-line__name">
+                  {t(`chat.resource.${resource.name}`, { defaultValue: resource.name })}
+                </span>
+                <span className="crisis-line__region">
+                  {t(`chat.region.${resource.region}`, { defaultValue: resource.region })}
+                </span>
               </span>
               {link ? (
                 <a
@@ -423,13 +455,17 @@ function CrisisPanel({ resources }: { resources: { region: string; name: string;
                   target={link.external ? "_blank" : undefined}
                   rel={link.external ? "noreferrer" : undefined}
                   aria-label={
-                    link.external ? `Open ${resource.name}` : `Call ${resource.name} on ${resource.contact}`
+                    link.external
+                      ? t("chat.crisis.openSite", { name: resource.name })
+                      : t("chat.crisis.call", { name: resource.name, contact: resource.contact })
                   }
                 >
                   {resource.contact}
                 </a>
               ) : (
-                <span className="crisis-line__num">{resource.contact}</span>
+                <span className="crisis-line__num">
+                  {t(`chat.resource.${resource.contact}`, { defaultValue: resource.contact })}
+                </span>
               )}
             </div>
           );
@@ -437,8 +473,7 @@ function CrisisPanel({ resources }: { resources: { region: string; name: string;
       </div>
 
       <p className="meta" style={{ marginTop: "var(--s3)" }}>
-        Crisis detection runs <strong>before</strong> any language model is consulted, so an urgent
-        disclosure always raises a clinician alert. In immediate danger, call your local emergency number.
+        <Trans i18nKey="chat.crisis.panelFoot" components={[<strong key="0" />]} />
       </p>
     </Panel>
   );

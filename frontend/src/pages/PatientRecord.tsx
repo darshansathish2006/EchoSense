@@ -9,6 +9,7 @@
 
 import { Suspense, lazy, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import {
@@ -31,6 +32,7 @@ import { Audiogram, ChartLegend, ShapWaterfall, TrendChart } from "../components
 const EarModel = lazy(() => import("../components/EarModel"));
 
 export default function PatientRecord() {
+  const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const patientId = Number(id);
   const navigate = useNavigate();
@@ -69,7 +71,7 @@ export default function PatientRecord() {
       setNoteCodes(draft.icd11_codes ?? []);
       setNoteOpen(true);
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not draft a note.", "crit");
+      toast(error instanceof ApiError ? error.message : t("record.noteDraftFailed"), "crit");
     }
   }
 
@@ -84,9 +86,9 @@ export default function PatientRecord() {
       });
       await overview.reload();
       setNoteOpen(false);
-      toast("Note signed and filed.", "ok");
+      toast(t("record.noteFiled"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not save the note.", "crit");
+      toast(error instanceof ApiError ? error.message : t("record.noteFailed"), "crit");
     } finally {
       setSavingNote(false);
     }
@@ -100,12 +102,12 @@ export default function PatientRecord() {
         scheduled_for: new Date(apptWhen).toISOString(),
         kind: apptKind,
         modality: "teleaudiology",
-        notes: "Booked from the patient record.",
+        notes: t("record.appointment.bookedFrom"),
       });
       setApptOpen(false);
-      toast("Appointment booked.", "ok");
+      toast(t("record.appointment.booked"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not book.", "crit");
+      toast(error instanceof ApiError ? error.message : t("record.appointment.bookFailed"), "crit");
     }
   }
 
@@ -113,13 +115,13 @@ export default function PatientRecord() {
     try {
       await api.therapy.approve(prescriptionId);
       await overview.reload();
-      toast("Plan approved — it is no longer flagged as an AI draft.", "ok");
+      toast(t("record.planApproved"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not approve.", "crit");
+      toast(error instanceof ApiError ? error.message : t("record.approveFailed"), "crit");
     }
   }
 
-  if (overview.loading) return <Loading label="Loading patient record" rows={5} />;
+  if (overview.loading) return <Loading label={t("record.loading")} rows={5} />;
   if (overview.error) return <ErrorState error={overview.error} retry={overview.reload} />;
   if (!overview.data) return null;
 
@@ -134,40 +136,40 @@ export default function PatientRecord() {
       <header className="row row--between row--top">
         <div className="stack stack-2">
           <button type="button" className="btn btn--sm btn--ghost" onClick={() => navigate("/clinic")}>
-            ← Caseload
+            {t("record.backToCaseload")}
           </button>
           <div className="stack stack-1">
-            <span className="label label--signal">Patient record</span>
+            <span className="label label--signal">{t("record.label")}</span>
             <h1>{patient.full_name}</h1>
             <div className="row row--tight">
               <Chip tone="ghost">{patient.mrn}</Chip>
-              {patient.age && <Chip tone="ghost">{patient.age} y</Chip>}
+              {patient.age && <Chip tone="ghost">{t("record.years", { count: patient.age })}</Chip>}
               {patient.sex && <Chip tone="ghost">{patient.sex}</Chip>}
               {patient.laterality && <Chip tone="ghost">{patient.laterality}</Chip>}
               {patient.duration_months && <Chip tone="ghost">{fmt.months(patient.duration_months)}</Chip>}
-              {patient.pulsatile && <Chip tone="crit">pulsatile</Chip>}
-              {patient.hyperacusis && <Chip tone="warn">hyperacusis</Chip>}
-              {patient.somatic_modulation && <Chip tone="info">somatic</Chip>}
-              {patient.consent_research && <Chip tone="ok">research consent</Chip>}
+              {patient.pulsatile && <Chip tone="crit">{t("record.pulsatile")}</Chip>}
+              {patient.hyperacusis && <Chip tone="warn">{t("record.hyperacusis")}</Chip>}
+              {patient.somatic_modulation && <Chip tone="info">{t("record.somatic")}</Chip>}
+              {patient.consent_research && <Chip tone="ok">{t("record.researchConsent")}</Chip>}
             </div>
           </div>
         </div>
         <div className="row row--tight">
           <button type="button" className="btn btn--sm" onClick={() => setApptOpen(true)}>
-            Book follow-up
+            {t("record.bookFollowUp")}
           </button>
           <button type="button" className="btn btn--sm" onClick={draftNote} disabled={!latestId}>
-            Draft note
+            {t("record.draftNote")}
           </button>
           <button type="button" className="btn btn--sm btn--primary" onClick={() => navigate("/results")}>
-            Full report
+            {t("record.fullReport")}
           </button>
         </div>
       </header>
 
       {/* -- alerts ---------------------------------------------------------- */}
       {openAlerts.length > 0 && (
-        <Panel tone="crit" title={`${openAlerts.length} open alert${openAlerts.length > 1 ? "s" : ""}`} bracketed>
+        <Panel tone="crit" title={t("record.openAlerts", { count: openAlerts.length })} bracketed>
           <div className="stack stack-3">
             {openAlerts.map((alert: any) => (
               <div key={alert.id} className="stack stack-1">
@@ -187,7 +189,7 @@ export default function PatientRecord() {
       <div className="grid grid-4">
         <Panel tight>
           <Readout
-            label="Current THI"
+            label={t("record.currentThi")}
             value={trajectory.at(-1)?.thi ?? "—"}
             unit="/100"
             size="md"
@@ -197,7 +199,7 @@ export default function PatientRecord() {
         </Panel>
         <Panel tight>
           <Readout
-            label="Change from baseline"
+            label={t("record.changeFromBaseline")}
             value={thi_change ? fmt.signed(thi_change.delta, 0) : "—"}
             unit="pts"
             size="md"
@@ -209,7 +211,7 @@ export default function PatientRecord() {
         </Panel>
         <Panel tight>
           <Readout
-            label="Worsening risk"
+            label={t("record.worseningRisk")}
             value={fmt.pct(prediction?.outputs?.worsening_risk, 0)}
             size="md"
             tone={
@@ -224,7 +226,7 @@ export default function PatientRecord() {
         </Panel>
         <Panel tight>
           <Readout
-            label="Assessments"
+            label={t("record.assessments")}
             value={overview.data.assessment_count}
             size="md"
             note={`last ${fmt.ago(trajectory.at(-1)?.date)}`}
@@ -242,9 +244,9 @@ export default function PatientRecord() {
       )}
 
       {/* -- trajectory ------------------------------------------------------ */}
-      <Panel title="Trajectory" bracketed>
+      <Panel title={t("record.trajectory")} bracketed>
         {trajectory.length < 2 ? (
-          <EmptyState title="Only one assessment on record" body="A second assessment is needed before change can be measured." />
+          <EmptyState title={t("record.oneAssessmentTitle")} body={t("record.oneAssessmentBody")} />
         ) : (
           <div className="stack stack-3">
             <TrendChart
@@ -307,7 +309,7 @@ export default function PatientRecord() {
       <div className="grid grid-sidebar" style={{ ["--aside" as string]: "380px" }}>
         <div className="stack stack-5">
           {analysis.data?.assessment && (
-            <Panel title="Latest audiogram" bracketed>
+            <Panel title={t("record.latestAudiogram")} bracketed>
               <Audiogram
                 audiogram={analysis.data.assessment.audiogram}
                 pitchHz={analysis.data.assessment.pitch_match_hz}
@@ -315,11 +317,11 @@ export default function PatientRecord() {
                 height={310}
               />
               <div className="grid grid-4" style={{ marginTop: "var(--s4)" }}>
-                <Readout label="Pitch" value={fmt.hz(analysis.data.assessment.pitch_match_hz)} unit="Hz" size="sm" tone="signal" />
-                <Readout label="Loudness" value={fmt.db(analysis.data.assessment.loudness_match_db_sl, 1)} unit="dB SL" size="sm" />
-                <Readout label="MML" value={fmt.db(analysis.data.assessment.mml_db_sl, 1)} unit="dB SL" size="sm" tone="data" />
+                <Readout label={t("record.pitch")} value={fmt.hz(analysis.data.assessment.pitch_match_hz)} unit="Hz" size="sm" tone="signal" />
+                <Readout label={t("record.loudness")} value={fmt.db(analysis.data.assessment.loudness_match_db_sl, 1)} unit="dB SL" size="sm" />
+                <Readout label={t("record.mml")} value={fmt.db(analysis.data.assessment.mml_db_sl, 1)} unit="dB SL" size="sm" tone="data" />
                 <Readout
-                  label="RI"
+                  label={t("record.ri")}
                   value={analysis.data.assessment.ri_category ?? "—"}
                   size="sm"
                   tone={analysis.data.assessment.ri_category === "Rebound" ? "crit" : undefined}
@@ -329,7 +331,7 @@ export default function PatientRecord() {
           )}
 
           {prediction && Object.keys(prediction.explanations ?? {}).length > 0 && (
-            <Panel title="Model attribution" bracketed>
+            <Panel title={t("record.modelAttribution")} bracketed>
               <div className="stack stack-5">
                 {["worsening_risk", "therapy_response"].map((target) => {
                   const explanation = prediction.explanations[target];
@@ -337,7 +339,7 @@ export default function PatientRecord() {
                   return (
                     <div key={target} className="stack stack-2">
                       <span className="label label--signal">
-                        {target === "worsening_risk" ? "Risk of worsening (6 months)" : "Sound therapy response"}
+                        {t(target === "worsening_risk" ? "record.targetWorsening" : "record.targetTherapy")}
                       </span>
                       <ShapWaterfall
                         drivers={explanation.drivers.slice(0, 7)}
@@ -357,16 +359,23 @@ export default function PatientRecord() {
           )}
 
           {/* -- notes -------------------------------------------------------- */}
-          <Panel title="Clinical notes" bracketed>
+          <Panel title={t("record.notes")} bracketed>
             {notes.length === 0 ? (
-              <EmptyState title="No notes yet" action={<button type="button" className="btn btn--sm" onClick={draftNote}>Draft one</button>} />
+              <EmptyState
+                title={t("record.noNotes")}
+                action={
+                  <button type="button" className="btn btn--sm" onClick={draftNote}>
+                    {t("record.draftOne")}
+                  </button>
+                }
+              />
             ) : (
               <div className="stack stack-4">
                 {notes.map((note: any) => (
                   <div key={note.id} className="stack stack-1">
                     <div className="row row--tight">
                       <span className="mono meta">{fmt.dateTime(note.created_at)}</span>
-                      {note.ai_draft && <Chip tone="warn">AI draft</Chip>}
+                      {note.ai_draft && <Chip tone="warn">{t("record.aiDraft")}</Chip>}
                     </div>
                     <p style={{ fontSize: "var(--fs-small)", whiteSpace: "pre-wrap" }}>{note.body}</p>
                   </div>
@@ -378,12 +387,21 @@ export default function PatientRecord() {
 
         {/* -- sidebar -------------------------------------------------------- */}
         <div className="stack stack-5">
-          <Panel title="History" headPlain tight>
+          <Panel title={t("record.history")} headPlain tight>
             <div className="stack stack-2">
-              <Readout label="Character" value={patient.tinnitus_character ?? "—"} size="sm" />
-              <Readout label="Onset" value={fmt.date(patient.onset_date)} size="sm" note={fmt.months(patient.duration_months)} />
-              <Readout label="Noise exposure" value={patient.noise_exposure_years ?? "—"} unit="years" size="sm" />
-              <Readout label="Hearing aids" value={patient.hearing_aid_use ? "Yes" : "No"} size="sm" />
+              <Readout label={t("record.character")} value={patient.tinnitus_character ?? "—"} size="sm" />
+              <Readout label={t("record.onset")} value={fmt.date(patient.onset_date)} size="sm" note={fmt.months(patient.duration_months)} />
+              <Readout
+                label={t("record.noiseExposure")}
+                value={patient.noise_exposure_years ?? "—"}
+                unit={t("record.years_unit")}
+                size="sm"
+              />
+              <Readout
+                label={t("record.hearingAids")}
+                value={t(patient.hearing_aid_use ? "common.yes" : "common.no")}
+                size="sm"
+              />
               {patient.comorbidities?.length > 0 && (
                 <div className="stack stack-1">
                   <span className="label">Comorbidities</span>
@@ -407,7 +425,7 @@ export default function PatientRecord() {
                 </div>
               )}
               {patient.etiology_notes && (
-                <Disclosure summary="History notes">
+                <Disclosure summary={t("record.historyNotes")}>
                   <p className="meta">{patient.etiology_notes}</p>
                 </Disclosure>
               )}
@@ -415,30 +433,33 @@ export default function PatientRecord() {
           </Panel>
 
           <Panel
-            title="Therapy plan"
+            title={t("record.therapyPlan")}
             headPlain
             tight
             aside={
               activePlan ? (
                 <Chip tone={activePlan.approved_by_id ? "ok" : "warn"} dot>
-                  {activePlan.approved_by_id ? "approved" : "AI draft"}
+                  {t(activePlan.approved_by_id ? "record.approved" : "record.aiDraft")}
                 </Chip>
               ) : undefined
             }
           >
             {!activePlan ? (
-              <EmptyState title="No active plan" />
+              <EmptyState title={t("record.noActivePlan")} />
             ) : (
               <div className="stack stack-3">
                 <Readout
-                  label={`Revision ${activePlan.revision}`}
+                  label={t("record.revisionLabel", { revision: activePlan.revision })}
                   value={activePlan.daily_minutes_target}
                   unit="min/day"
                   size="sm"
                   tone="signal"
-                  note={`${activePlan.blocks} blocks · ${fmt.ago(activePlan.created_at)}`}
+                  note={t("record.planNote", {
+                    blocks: activePlan.blocks,
+                    when: fmt.ago(activePlan.created_at),
+                  })}
                 />
-                <Disclosure summary="Clinical reasoning" count={activePlan.rationale?.length}>
+                <Disclosure summary={t("record.clinicalReasoning")} count={activePlan.rationale?.length}>
                   <ol className="stack stack-1" style={{ paddingLeft: "var(--s5)", fontSize: "var(--fs-tiny)" }}>
                     {(activePlan.rationale ?? []).map((reason: string, i: number) => (
                       <li key={i}>{reason}</li>
@@ -451,22 +472,22 @@ export default function PatientRecord() {
                     className="btn btn--primary btn--sm btn--block"
                     onClick={() => approvePlan(activePlan.id)}
                   >
-                    Approve this plan
+                    {t("record.approvePlan")}
                   </button>
                 )}
                 <button type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate("/therapy")}>
-                  Open the player as this patient
+                  {t("record.openPlayerAsPatient")}
                 </button>
               </div>
             )}
           </Panel>
 
-          <Panel title="Plan history" headPlain tight>
+          <Panel title={t("record.planHistory")} headPlain tight>
             <div className="stack stack-1">
               {prescriptions.map((p: any) => (
                 <div key={p.id} className="row row--between">
                   <span className="meta">
-                    Rev {p.revision} · {fmt.date(p.created_at)}
+                    {t("record.rev", { revision: p.revision, date: fmt.date(p.created_at) })}
                   </span>
                   <span className="mono meta">{p.daily_minutes_target}m</span>
                 </div>
@@ -477,8 +498,8 @@ export default function PatientRecord() {
           {/* The cochlea belongs on the record, not one click away: the point of
               it is to be on screen while the clinician is talking the patient
               through their own thresholds. */}
-          <Panel title="Their cochlea" headPlain tight>
-            <Suspense fallback={<Loading label="Loading 3D model" rows={2} />}>
+          <Panel title={t("record.theirCochlea")} headPlain tight>
+            <Suspense fallback={<Loading label={t("record.loading3d")} rows={2} />}>
               <EarModel
                 thresholds={overview.data.ear_model?.thresholds}
                 pitchHz={overview.data.ear_model?.pitch_match_hz}
@@ -492,17 +513,17 @@ export default function PatientRecord() {
             </p>
           </Panel>
 
-          <Panel title="Patient screens" headPlain tight>
+          <Panel title={t("record.patientScreens")} headPlain tight>
             <div className="stack stack-2">
               <p className="meta">
                 Open the patient-facing app scoped to this record — useful for walking a patient through their own
                 plan on a call.
               </p>
               {[
-                ["/", "Overview"],
-                ["/therapy", "Therapy"],
-                ["/support", "Support chat"],
-                ["/consultation", "Doctor consultation"],
+                ["/", t("record.screen.overview")],
+                ["/therapy", t("record.screen.therapy")],
+                ["/support", t("record.screen.support")],
+                ["/consultation", t("record.screen.consultation")],
               ].map(([to, label]) => (
                 <button key={to} type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate(to)}>
                   {label}
@@ -517,14 +538,14 @@ export default function PatientRecord() {
       <Modal
         open={noteOpen}
         onClose={() => setNoteOpen(false)}
-        title="Clinical note"
+        title={t("record.noteModal.title")}
         footer={
           <>
             <button type="button" className="btn btn--sm btn--ghost" onClick={() => setNoteOpen(false)}>
-              Cancel
+              {t("common.cancel")}
             </button>
             <button type="button" className="btn btn--sm btn--primary" onClick={saveNote} disabled={savingNote || !noteBody.trim()}>
-              {savingNote ? "Filing…" : "Sign and file"}
+              {t(savingNote ? "record.noteModal.filing" : "record.noteModal.signAndFile")}
             </button>
           </>
         }
@@ -532,15 +553,14 @@ export default function PatientRecord() {
         <div className="stack stack-3">
           <Panel tone="warn" tight>
             <p className="meta">
-              This is an AI-generated draft in SOAP format. Edit it, verify every code marked{" "}
-              <strong>verify</strong>, and sign. It is not filed until you do.
+              <Trans i18nKey="record.noteModal.warning" components={[<strong key="0" />]} />
             </p>
           </Panel>
           {noteCodes.length > 0 && (
             <div className="row row--tight">
               {noteCodes.map((code: any) => (
                 <Chip key={code.code} tone={code.verify ? "warn" : "ghost"}>
-                  {code.code} {code.verify ? "· verify" : ""}
+                  {code.code} {code.verify ? t("record.noteModal.verify") : ""}
                 </Chip>
               ))}
             </div>
@@ -557,28 +577,28 @@ export default function PatientRecord() {
       <Modal
         open={apptOpen}
         onClose={() => setApptOpen(false)}
-        title="Book a follow-up"
+        title={t("record.appointment.title")}
         footer={
           <button type="button" className="btn btn--sm btn--primary" onClick={bookAppointment} disabled={!apptWhen}>
-            Book
+            {t("record.appointment.book")}
           </button>
         }
       >
         <div className="stack stack-3">
-          <Field label="When">
+          <Field label={t("record.appointment.when")}>
             <input className="input" type="datetime-local" value={apptWhen} onChange={(e) => setApptWhen(e.target.value)} />
           </Field>
-          <Field label="Kind">
+          <Field label={t("record.appointment.kind")}>
             <select className="select" value={apptKind} onChange={(e) => setApptKind(e.target.value)}>
-              <option value="follow_up">Follow-up</option>
-              <option value="review">Therapy review</option>
-              <option value="reassessment">Reassessment</option>
-              <option value="counselling">Counselling</option>
+              <option value="follow_up">{t("record.appointment.follow_up")}</option>
+              <option value="review">{t("record.appointment.review")}</option>
+              <option value="reassessment">{t("record.appointment.reassessment")}</option>
+              <option value="counselling">{t("record.appointment.counselling")}</option>
             </select>
           </Field>
           {activePlan && (
             <p className="meta">
-              The current plan suggests review in {activePlan.review_after_days ?? 28} days.
+              {t("record.appointment.planSuggests", { days: activePlan.review_after_days ?? 28 })}
             </p>
           )}
         </div>

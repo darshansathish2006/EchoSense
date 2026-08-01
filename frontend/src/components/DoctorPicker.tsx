@@ -19,8 +19,10 @@
  */
 
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { api, ApiError, type DoctorCard, type SlotDay } from "../api/client";
 import { Chip, EmptyState, ErrorState, Field, Loading, fmt, useAsync } from "./ui";
+import { modalityLabel } from "./Appointment";
 import {
   IconArrowRight,
   IconCalendar,
@@ -28,17 +30,6 @@ import {
   IconClipboard,
   IconUser,
 } from "./icons";
-
-export const MODALITY_LABEL: Record<string, string> = {
-  teleaudiology: "Video call",
-  in_person: "In person",
-  telephone: "Telephone",
-};
-
-function experienceLabel(years: number | null): string | null {
-  if (years === null || years === undefined) return null;
-  return `${years} year${years === 1 ? "" : "s"} in practice`;
-}
 
 /* ------------------------------------------------------------------------- */
 export default function DoctorPicker({
@@ -52,10 +43,11 @@ export default function DoctorPicker({
   onBooked(): void;
   onError(message: string): void;
 }) {
+  const { t } = useTranslation();
   const directory = useAsync(() => api.consultation.doctors(), []);
   const [chosen, setChosen] = useState<DoctorCard | null>(null);
 
-  if (directory.loading) return <Loading label="Finding available doctors" rows={3} />;
+  if (directory.loading) return <Loading label={t("doctorPicker.finding")} rows={3} />;
   if (directory.error) return <ErrorState error={directory.error} retry={directory.reload} />;
 
   const doctors = directory.data?.doctors ?? [];
@@ -64,8 +56,8 @@ export default function DoctorPicker({
   if (doctors.length === 0) {
     return (
       <EmptyState
-        title="No doctors are accepting bookings"
-        body="Nobody has published consultation hours yet. Your clinic will be in touch to arrange a time directly."
+        title={t("doctorPicker.noneTitle")}
+        body={t("doctorPicker.noneBody")}
       />
     );
   }
@@ -86,10 +78,8 @@ export default function DoctorPicker({
   return (
     <div className="stack stack-4">
       <div className="stack stack-1">
-        <span className="label">Step 1 of 2 · Choose a doctor</span>
-        <p className="meta">
-          Compare who is available and pick whoever suits you. You are not assigned one automatically.
-        </p>
+        <span className="label">{t("doctorPicker.step1")}</span>
+        <p className="meta">{t("doctorPicker.step1Lead")}</p>
       </div>
 
       <div className="doctorgrid">
@@ -102,7 +92,9 @@ export default function DoctorPicker({
               <div className="stack stack-1" style={{ minWidth: 0, flex: 1 }}>
                 <div className="row row--tight row--nowrap">
                   <strong className="doctorcard__name">{doctor.name}</strong>
-                  {doctor.clinician_id === currentId && <Chip tone="ok">Your clinician</Chip>}
+                  {doctor.clinician_id === currentId && (
+                    <Chip tone="ok">{t("doctorPicker.yourClinician")}</Chip>
+                  )}
                 </div>
                 <span className="meta">{doctor.specialization}</span>
                 {doctor.qualifications && (
@@ -111,8 +103,10 @@ export default function DoctorPicker({
                     {doctor.qualifications}
                   </span>
                 )}
-                {experienceLabel(doctor.years_experience) && (
-                  <span className="meta dim">{experienceLabel(doctor.years_experience)}</span>
+                {doctor.years_experience !== null && doctor.years_experience !== undefined && (
+                  <span className="meta dim">
+                    {t("doctorPicker.experience", { count: doctor.years_experience })}
+                  </span>
                 )}
               </div>
             </div>
@@ -121,31 +115,33 @@ export default function DoctorPicker({
 
             <dl className="factlist">
               <div>
-                <dt>Working days</dt>
+                <dt>{t("doctorPicker.workingDays")}</dt>
                 <dd>{doctor.working_days_label}</dd>
               </div>
               <div>
-                <dt>Hours</dt>
+                <dt>{t("doctorPicker.hours")}</dt>
                 <dd>
                   {doctor.working_hours.map((w) => `${w.start}–${w.end}`).join(" · ")}
-                  <span className="factlist__note">{doctor.slot_minutes}-minute consultations</span>
+                  <span className="factlist__note">
+                    {t("doctorPicker.slotLength", { count: doctor.slot_minutes })}
+                  </span>
                 </dd>
               </div>
               <div>
-                <dt>Soonest</dt>
+                <dt>{t("doctorPicker.soonest")}</dt>
                 <dd>
                   {doctor.next_available_date ? (
                     <>
-                      {doctor.next_available_weekday} {fmt.date(doctor.next_available_date)}
+                      {fmt.weekday(doctor.next_available_date, true)}{" "}
+                      {fmt.date(doctor.next_available_date)}
                       <span className="factlist__note">
-                        {doctor.open_slots_soon} slot{doctor.open_slots_soon === 1 ? "" : "s"} free in the
-                        next two weeks
+                        {t("doctorPicker.slotsFree", { count: doctor.open_slots_soon })}
                       </span>
                     </>
                   ) : (
                     <>
-                      No availability
-                      <span className="factlist__note">Nothing free in the next two weeks</span>
+                      {t("doctorPicker.noAvailability")}
+                      <span className="factlist__note">{t("doctorPicker.nothingFree")}</span>
                     </>
                   )}
                 </dd>
@@ -154,7 +150,7 @@ export default function DoctorPicker({
 
             {doctor.next_slots.length > 0 && (
               <div className="stack stack-2">
-                <span className="label">Next available times</span>
+                <span className="label">{t("doctorPicker.nextTimes")}</span>
                 <div className="row row--tight">
                   {doctor.next_slots.map((time) => (
                     <Chip key={time} tone="ghost">
@@ -171,7 +167,9 @@ export default function DoctorPicker({
               onClick={() => setChosen(doctor)}
               disabled={!doctor.next_available_date}
             >
-              {doctor.next_available_date ? `See ${doctor.name.split(" ").slice(-1)[0]}'s times` : "No times available"}
+              {doctor.next_available_date
+                ? t("doctorPicker.seeTimes", { name: doctor.name.split(" ").slice(-1)[0] })
+                : t("doctorPicker.noTimes")}
               <IconArrowRight size={15} />
             </button>
           </article>
@@ -205,6 +203,7 @@ function SlotStep({
   onBooked(): void;
   onError(message: string): void;
 }) {
+  const { t } = useTranslation();
   const slots = useAsync(() => api.consultation.slots(doctor.clinician_id), [doctor.clinician_id]);
   const [day, setDay] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -229,7 +228,7 @@ function SlotStep({
       });
       onBooked();
     } catch (error) {
-      onError(error instanceof ApiError ? error.message : "Could not book that slot.");
+      onError(error instanceof ApiError ? error.message : t("doctorPicker.bookFailed"));
       // Most likely somebody took the slot between render and click, so the grid
       // on screen is stale whatever went wrong.
       void slots.reload();
@@ -243,31 +242,34 @@ function SlotStep({
     <div className="stack stack-4">
       <div className="row row--between row--nowrap">
         <div className="stack stack-1" style={{ minWidth: 0 }}>
-          <span className="label">Step 2 of 2 · Choose a time</span>
+          <span className="label">{t("doctorPicker.step2")}</span>
           <strong style={{ fontSize: "var(--fs-small)" }}>{doctor.name}</strong>
           <span className="meta">
-            {doctor.specialization} · {doctor.slot_minutes}-minute consultation
+            {t("doctorPicker.consultationLength", {
+              specialisation: doctor.specialization,
+              count: doctor.slot_minutes,
+            })}
           </span>
         </div>
         <button type="button" className="btn btn--sm btn--ghost nowrap" onClick={onBack}>
-          Change doctor
+          {t("doctorPicker.changeDoctor")}
         </button>
       </div>
 
       {slots.loading ? (
-        <Loading label="Loading availability" rows={3} />
+        <Loading label={t("doctorPicker.loadingAvailability")} rows={3} />
       ) : slots.error ? (
         <ErrorState error={slots.error} retry={slots.reload} />
       ) : days.length === 0 ? (
         <EmptyState
-          title="No published availability"
-          body="This doctor has not opened any consultation slots. Choose someone else, or email the clinic."
+          title={t("doctorPicker.noSlotsTitle")}
+          body={t("doctorPicker.noSlotsBody")}
         />
       ) : (
         <>
           <div className="stack stack-2">
-            <span className="label">Choose a day</span>
-            <div className="dayscroll" role="group" aria-label="Available days">
+            <span className="label">{t("doctorPicker.chooseDay")}</span>
+            <div className="dayscroll" role="group" aria-label={t("doctorPicker.availableDays")}>
               {days.slice(0, 21).map((d) => {
                 // Midday, not midnight: a bare date parses as UTC and renders a
                 // day early anywhere west of Greenwich.
@@ -286,9 +288,15 @@ function SlotStep({
                       setChosen(null);
                     }}
                   >
-                    <span className="daychip__dow">{d.weekday.slice(0, 3)}</span>
+                    {/* The weekday label comes off the parsed date rather than
+                        the server's English `d.weekday`, so Intl abbreviates it
+                        in the active language instead of it being sliced to
+                        three Latin characters. */}
+                    <span className="daychip__dow">{fmt.weekday(d.date)}</span>
                     <span className="daychip__num">{date.getDate()}</span>
-                    <span className="daychip__slots">{full ? "full" : `${d.open_count} free`}</span>
+                    <span className="daychip__slots">
+                      {full ? t("doctorPicker.full") : t("doctorPicker.countFree", { count: d.open_count })}
+                    </span>
                   </button>
                 );
               })}
@@ -297,17 +305,17 @@ function SlotStep({
 
           <div className="stack stack-2">
             <div className="row row--between row--nowrap">
-              <span className="label">Available times</span>
+              <span className="label">{t("doctorPicker.availableTimes")}</span>
               {activeDay && (
                 <span className="meta">
-                  {activeDay.weekday} {fmt.date(activeDay.date)}
+                  {fmt.weekday(activeDay.date, true)} {fmt.date(activeDay.date)}
                 </span>
               )}
             </div>
             {!activeDay || activeDay.slots.length === 0 ? (
-              <p className="meta">No consultation slots left on this day.</p>
+              <p className="meta">{t("doctorPicker.noSlotsLeft")}</p>
             ) : (
-              <div className="slotgrid" role="group" aria-label="Available times">
+              <div className="slotgrid" role="group" aria-label={t("doctorPicker.availableTimes")}>
                 {activeDay.slots.map((slot) => (
                   <button
                     key={slot.start}
@@ -317,10 +325,14 @@ function SlotStep({
                     aria-pressed={chosen === slot.start}
                     aria-label={
                       slot.available
-                        ? `${slot.label}, ${slot.minutes} minutes`
-                        : `${slot.label}, unavailable — ${slot.reason}`
+                        ? t("doctorPicker.slotLabel", { time: slot.label, count: slot.minutes })
+                        : t("doctorPicker.slotUnavailable", { time: slot.label, reason: slot.reason })
                     }
-                    title={slot.available ? `${slot.minutes} minutes` : `Unavailable — ${slot.reason}`}
+                    title={
+                      slot.available
+                        ? fmt.duration(slot.minutes)
+                        : t("doctorPicker.unavailableTitle", { reason: slot.reason })
+                    }
                     onClick={() => setChosen(slot.start)}
                   >
                     {slot.label}
@@ -329,37 +341,37 @@ function SlotStep({
               </div>
             )}
             {activeDay && activeDay.open_count === 0 && activeDay.slots.length > 0 && (
-              <p className="meta">Fully booked. Try another day.</p>
+              <p className="meta">{t("doctorPicker.fullyBooked")}</p>
             )}
           </div>
 
-          <Field label="Reason">
+          <Field label={t("doctorPicker.reason")}>
             <select className="select" value={kind} onChange={(e) => setKind(e.target.value)}>
               {kinds.map((option) => (
                 <option key={option} value={option}>
-                  {fmt.titleCase(option)}
+                  {t(`consultation.kind.${option}`, { defaultValue: fmt.titleCase(option) })}
                 </option>
               ))}
             </select>
           </Field>
 
-          <Field label="How would you like to be seen?">
+          <Field label={t("doctorPicker.modality")}>
             <select className="select" value={modality} onChange={(e) => setModality(e.target.value)}>
               {modalities.map((option) => (
                 <option key={option} value={option}>
-                  {MODALITY_LABEL[option] ?? fmt.titleCase(option)}
+                  {modalityLabel(t, option)}
                 </option>
               ))}
             </select>
           </Field>
 
-          <Field label="Anything your doctor should know?" hint="Optional">
+          <Field label={t("doctorPicker.notesLabel")} hint={t("common.optional")}>
             <textarea
               className="input"
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="What you would like to talk about…"
+              placeholder={t("doctorPicker.notesPlaceholder")}
             />
           </Field>
 
@@ -370,11 +382,14 @@ function SlotStep({
             disabled={busy || !chosen}
           >
             {chosen ? <IconCheck size={15} /> : <IconCalendar size={15} />}
-            {busy ? "Booking…" : chosen ? `Confirm ${fmt.dateTime(chosen)}` : "Choose a time"}
+            {busy
+              ? t("doctorPicker.booking")
+              : chosen
+                ? t("doctorPicker.confirmAt", { when: fmt.dateTime(chosen) })
+                : t("doctorPicker.chooseATime")}
           </button>
           <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
-            The slot is held for you the moment you confirm, so nobody else can take it. Your doctor then
-            confirms the booking. If you chose a video call, the meeting link appears here beforehand.
+            {t("doctorPicker.holdNote")}
           </p>
         </>
       )}

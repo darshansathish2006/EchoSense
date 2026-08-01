@@ -390,21 +390,31 @@ export function toSensationLevel(levelDbHl: number, thresholdDbHl: number | null
   return Math.round((levelDbHl - thresholdDbHl) * 10) / 10;
 }
 
+/**
+ * These interpreters return a **translation key**, not prose.
+ *
+ * This module is pure signal-processing and psychoacoustic logic — it runs the
+ * adaptive staircases and the RI analysis — and giving it a dependency on the
+ * i18n runtime would drag React state into an audio path that has to stay
+ * synchronous and testable. The band boundaries are the clinical content and
+ * they live here; the sentence that describes each band lives in the
+ * translation files under `procedures.*`, and the component resolves it.
+ */
 export function interpretLoudnessMatch(sensationLevelDb: number | null): string {
-  if (sensationLevelDb === null) return "Threshold at the matched frequency is unknown, so sensation level cannot be computed.";
-  if (sensationLevelDb <= 6) return "A very quiet percept in absolute terms. Distress is being driven by attention and emotional response rather than by loudness — that is the usual pattern and it is good news for treatment.";
-  if (sensationLevelDb <= 15) return "Typical sensation level for chronic tinnitus.";
-  if (sensationLevelDb <= 25) return "Louder than most. Masking-based approaches are likely to need a higher level.";
-  return "Unusually high sensation level. Re-check the loudness match and calibration before relying on it.";
+  if (sensationLevelDb === null) return "procedures.loudness.unknown";
+  if (sensationLevelDb <= 6) return "procedures.loudness.veryQuiet";
+  if (sensationLevelDb <= 15) return "procedures.loudness.typical";
+  if (sensationLevelDb <= 25) return "procedures.loudness.louder";
+  return "procedures.loudness.unusuallyHigh";
 }
 
 export function interpretMml(mmlSensationLevelDb: number | null): string {
-  if (mmlSensationLevelDb === null) return "Not measured.";
-  if (mmlSensationLevelDb <= 6) return "Very easily masked — a low-level masker will cover the percept. Strong indicator for sound therapy.";
-  if (mmlSensationLevelDb <= 12) return "Easily masked.";
-  if (mmlSensationLevelDb <= 20) return "Moderately maskable.";
-  if (mmlSensationLevelDb <= 32) return "Difficult to mask — habituation-based therapy should lead rather than masking.";
-  return "Refractory to masking. Do not escalate masker level; prioritise habituation and CBT.";
+  if (mmlSensationLevelDb === null) return "procedures.mml.notMeasured";
+  if (mmlSensationLevelDb <= 6) return "procedures.mml.veryEasy";
+  if (mmlSensationLevelDb <= 12) return "procedures.mml.easy";
+  if (mmlSensationLevelDb <= 20) return "procedures.mml.moderate";
+  if (mmlSensationLevelDb <= 32) return "procedures.mml.difficult";
+  return "procedures.mml.refractory";
 }
 
 /* ------------------------------------------------------------------------- */
@@ -418,8 +428,16 @@ export interface RiSample {
 export interface RiResult {
   depthPct: number;
   durationS: number | null;
+  /**
+   * The stable English token. Kept as-is because it is compared against in the
+   * UI, stored on the assessment and read by the therapy engine — translating
+   * the value would fork the record by the patient's language.
+   */
   category: string;
-  note: string;
+  /** Translation key for `category`, resolved by whichever screen renders it. */
+  categoryKey: string;
+  /** Translation key for the clinical interpretation of this result. */
+  noteKey: string;
   trace: RiSample[];
 }
 
@@ -437,7 +455,14 @@ export const RI_SAMPLE_TIMES = [0, 5, 10, 15, 20, 30, 40, 50, 60];
 export function analyseResidualInhibition(trace: RiSample[]): RiResult {
   const sorted = [...trace].sort((a, b) => a.t - b.t);
   if (!sorted.length) {
-    return { depthPct: 0, durationS: null, category: "Not measured", note: "", trace: sorted };
+    return {
+      depthPct: 0,
+      durationS: null,
+      category: "Not measured",
+      categoryKey: "procedures.ri.category.notMeasured",
+      noteKey: "",
+      trace: sorted,
+    };
   }
 
   // Depth is signed. A reduction below the 100% baseline is positive depth; an
@@ -467,46 +492,46 @@ export function analyseResidualInhibition(trace: RiSample[]): RiResult {
   if (depth < 10) duration = 0;
 
   let category: string;
-  let note: string;
+  let key: string;
   if (depth >= 95) {
     category = "Complete";
-    note = "The percept was abolished entirely after masking. This is the strongest single predictor that sound therapy will help.";
+    key = "complete";
   } else if (depth >= 40) {
     category = "Partial";
-    note = "Substantial reduction after masking — masking-based therapy is indicated.";
+    key = "partial";
   } else if (depth >= 10) {
     category = "Minimal";
-    note = "Slight reduction only. Expect modest benefit; combine with habituation.";
+    key = "minimal";
   } else if (depth <= -10) {
     category = "Rebound";
-    note = "The percept was LOUDER after the masker. Masking is contraindicated — low-level enrichment and habituation instead.";
+    key = "rebound";
   } else {
     category = "Absent";
-    note = "No residual inhibition. Prioritise habituation, notched therapy and CBT over masking.";
+    key = "absent";
   }
 
-  return { depthPct: depth, durationS: duration, category, note, trace: sorted };
+  return {
+    depthPct: depth,
+    durationS: duration,
+    category,
+    categoryKey: `procedures.ri.category.${key}`,
+    noteKey: `procedures.ri.note.${key}`,
+    trace: sorted,
+  };
 }
 
 /* ------------------------------------------------------------------------- */
 /* Bandwidth classification                                                   */
 /* ------------------------------------------------------------------------- */
+/**
+ * Bandwidth classes. The `value` is what gets stored and drives whether a notch
+ * is placed; the label and help text are looked up under
+ * `procedures.bandwidth.*` by the component that renders them.
+ */
 export const BANDWIDTH_OPTIONS = [
-  {
-    value: "tonal" as const,
-    label: "A pure tone",
-    help: "A clear single pitch, like a whistle or a test tone.",
-  },
-  {
-    value: "narrowband" as const,
-    label: "A narrow band of sound",
-    help: "A pitch, but slightly fuzzy — like a hiss with a note in it.",
-  },
-  {
-    value: "broadband" as const,
-    label: "Broad, no clear pitch",
-    help: "A rushing, roaring or static-like sound with no identifiable note.",
-  },
+  { value: "tonal" as const },
+  { value: "narrowband" as const },
+  { value: "broadband" as const },
 ];
 
 export const CHARACTER_OPTIONS = [

@@ -20,6 +20,7 @@
 
 import { Suspense, lazy, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import {
@@ -56,15 +57,18 @@ import { Audiogram, Fingerprint, RadialGauge, RiCurve, ShapWaterfall, TrendChart
 const EarModel = lazy(() => import("../components/EarModel"));
 
 const TARGET_LABELS: Record<string, { label: string; asPercent: boolean; unit: string }> = {
-  worsening_risk: { label: "Risk of worsening within 6 months", asPercent: true, unit: "" },
-  therapy_response: { label: "Likelihood of responding to sound therapy", asPercent: true, unit: "" },
-  thi_6mo: { label: "Projected THI at 6 months", asPercent: false, unit: " pts" },
-  distress_class: { label: "Current distress band", asPercent: true, unit: "" },
-  dominant_hz: { label: "Predicted dominant frequency", asPercent: false, unit: " oct" },
-  loudness_db_sl: { label: "Predicted perceived loudness", asPercent: false, unit: " dB" },
+  // `label` is a translation key under `results.outputs.*`; the units stay as
+  // SI symbols, which are not translated.
+  worsening_risk: { label: "results.outputs.worsening_risk", asPercent: true, unit: "" },
+  therapy_response: { label: "results.outputs.therapy_response", asPercent: true, unit: "" },
+  thi_6mo: { label: "results.outputs.thi_6mo", asPercent: false, unit: " pts" },
+  distress_class: { label: "results.outputs.distress_class", asPercent: true, unit: "" },
+  dominant_hz: { label: "results.outputs.dominant_hz", asPercent: false, unit: " oct" },
+  loudness_db_sl: { label: "results.outputs.loudness_db_sl", asPercent: false, unit: " dB" },
 };
 
 export default function Results() {
+  const { t } = useTranslation();
   const session = useSession((s) => s.session);
   const toast = useSession((s) => s.toast);
   const isClinician = session?.role !== "patient";
@@ -93,15 +97,15 @@ export default function Results() {
   // them; patients get the summary first.
   const [showDetail, setShowDetail] = useState(isClinician);
 
-  if (assessments.loading) return <Loading label="Loading your assessments" rows={4} />;
+  if (assessments.loading) return <Loading label={t("results.loading")} rows={4} />;
   if (assessments.error) return <ErrorState error={assessments.error} retry={assessments.reload} />;
 
   if (!completed.length) {
     return (
       <Panel bracketed>
         <EmptyState
-          title="No completed assessment yet"
-          body="Finish an assessment and your full report, projections and explanations appear here."
+          title={t("results.emptyTitle")}
+          body={t("results.emptyBody")}
           action={
             <Link className="btn btn--primary" to="/assessment">
               Start an assessment
@@ -153,7 +157,7 @@ export default function Results() {
     try {
       setWhatIfResult(await api.ml.whatIf(whatIf, activeId));
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Counterfactual failed.", "crit");
+      toast(error instanceof ApiError ? error.message : t("results.counterfactualFailed"), "crit");
     } finally {
       setWhatIfBusy(false);
     }
@@ -164,7 +168,7 @@ export default function Results() {
       <header className="row row--between no-print">
         <div className="stack stack-1">
           <span className="label label--signal">Report</span>
-          <h1>Assessment report</h1>
+          <h1>{t("results.title")}</h1>
           <p className="meta">
             {completed.length} completed assessment{completed.length > 1 ? "s" : ""} on record
           </p>
@@ -196,7 +200,7 @@ export default function Results() {
       </header>
 
       {report.loading || analysis.loading ? (
-        <Loading label="Assembling report" rows={5} />
+        <Loading label={t("results.assembling")} rows={5} />
       ) : report.error ? (
         <ErrorState error={report.error} retry={report.reload} />
       ) : !data || !detail ? null : (
@@ -215,7 +219,7 @@ export default function Results() {
             <IconChevronRight size={18} className="reveal__chev" />
             <span style={{ flex: 1, minWidth: 0 }}>
               <strong style={{ display: "block", fontSize: "var(--fs-body)" }}>
-                {showDetail ? "Hide Detailed Clinical Report" : "View Detailed Clinical Report"}
+                {t(showDetail ? "results.hideDetail" : "results.showDetail")}
               </strong>
               <span className="meta">
                 Audiogram and calibration, every instrument score, psychoacoustic measurements, the model's
@@ -232,7 +236,7 @@ export default function Results() {
             {/* The mark heads the printed document. A report that leaves the app
                 as a PDF has to be identifiable as an EchoSense report. */}
             <div className="row row--between" style={{ marginBottom: "var(--s4)" }}>
-              <Brand subtitle="Tinnitus assessment report" />
+              <Brand subtitle={t("results.reportSubtitle")} />
               <span className="meta mono">{data.patient.mrn}</span>
             </div>
             <hr className="rule rule--tight" />
@@ -284,7 +288,7 @@ export default function Results() {
 
           {/* -- safety ---------------------------------------------------- */}
           <Panel
-            title="Safety screening"
+            title={t("results.clinical.safetyScreening")}
             tone={data.safety.count === 0 ? "ok" : data.safety.highest_urgency === "routine" ? "info" : "crit"}
             aside={<UrgencyChip urgency={data.safety.highest_urgency} />}
             bracketed
@@ -315,7 +319,7 @@ export default function Results() {
           {/* -- measurements --------------------------------------------- */}
           <div className="grid grid-sidebar" style={{ ["--aside" as string]: "330px" }}>
             <div className="stack stack-5">
-              <Panel title="Audiometry" bracketed>
+              <Panel title={t("results.clinical.audiometry")} bracketed>
                 <Audiogram
                   audiogram={data.audiometry.raw}
                   pitchHz={data.psychoacoustics.pitch_match_hz}
@@ -323,15 +327,15 @@ export default function Results() {
                   height={330}
                 />
                 <div className="grid grid-4" style={{ marginTop: "var(--s4)" }}>
-                  <Readout label="PTA right" value={fmt.db(data.audiometry.pta_right, 1)} unit="dB HL" size="sm" />
-                  <Readout label="PTA left" value={fmt.db(data.audiometry.pta_left, 1)} unit="dB HL" size="sm" />
-                  <Readout label="Asymmetry" value={fmt.db(data.audiometry.asymmetry_db, 1)} unit="dB" size="sm"
+                  <Readout label={t("results.clinical.ptaRight")} value={fmt.db(data.audiometry.pta_right, 1)} unit="dB HL" size="sm" />
+                  <Readout label={t("results.clinical.ptaLeft")} value={fmt.db(data.audiometry.pta_left, 1)} unit="dB HL" size="sm" />
+                  <Readout label={t("results.clinical.asymmetry")} value={fmt.db(data.audiometry.asymmetry_db, 1)} unit="dB" size="sm"
                     tone={(data.audiometry.asymmetry_db ?? 0) >= 15 ? "crit" : undefined} />
-                  <Readout label="WHO grade" value={data.audiometry.who_grade ?? "—"} size="sm" />
+                  <Readout label={t("results.clinical.whoGrade")} value={data.audiometry.who_grade ?? "—"} size="sm" />
                 </div>
                 <div className="grid grid-2" style={{ marginTop: "var(--s3)" }}>
-                  <Readout label="Configuration (R)" value={data.audiometry.configuration_right ?? "—"} size="sm" />
-                  <Readout label="Configuration (L)" value={data.audiometry.configuration_left ?? "—"} size="sm" />
+                  <Readout label={t("results.clinical.configRight")} value={data.audiometry.configuration_right ?? "—"} size="sm" />
+                  <Readout label={t("results.clinical.configLeft")} value={data.audiometry.configuration_left ?? "—"} size="sm" />
                 </div>
                 {data.audiometry.notch && (
                   <Panel tone="warn" tight style={{ marginTop: "var(--s3)" }}>
@@ -342,7 +346,7 @@ export default function Results() {
                     </p>
                   </Panel>
                 )}
-                <Disclosure summary="Calibration provenance">
+                <Disclosure summary={t("results.clinical.calibrationProvenance")}>
                   <div className="grid grid-2">
                     {Object.entries(data.audiometry.device_profile ?? {}).map(([key, value]) => (
                       <div key={key} className="row row--between">
@@ -360,10 +364,10 @@ export default function Results() {
                 </Disclosure>
               </Panel>
 
-              <Panel title="Psychoacoustic characterisation" bracketed>
+              <Panel title={t("results.clinical.psychoacoustics")} bracketed>
                 <div className="grid grid-4">
                   <Readout
-                    label="Matched pitch"
+                    label={t("results.clinical.matchedPitch")}
                     value={fmt.hz(data.psychoacoustics.pitch_match_hz)}
                     unit="Hz"
                     size="md"
@@ -375,14 +379,14 @@ export default function Results() {
                     }
                   />
                   <Readout
-                    label="Loudness"
+                    label={t("results.clinical.loudness")}
                     value={fmt.db(data.psychoacoustics.loudness_match_db_sl, 1)}
                     unit="dB SL"
                     size="md"
                   />
-                  <Readout label="MML" value={fmt.db(data.psychoacoustics.mml_db_sl, 1)} unit="dB SL" size="md" tone="data" />
+                  <Readout label={t("results.clinical.mml")} value={fmt.db(data.psychoacoustics.mml_db_sl, 1)} unit="dB SL" size="md" tone="data" />
                   <Readout
-                    label="Bandwidth"
+                    label={t("results.clinical.bandwidth")}
                     value={fmt.titleCase(data.psychoacoustics.bandwidth)}
                     size="sm"
                   />
@@ -439,22 +443,22 @@ export default function Results() {
 
                 {(data.psychoacoustics.ldl_left !== null || data.psychoacoustics.ldl_right !== null) && (
                   <div className="grid grid-2" style={{ marginTop: "var(--s3)" }}>
-                    <Readout label="LDL right" value={data.psychoacoustics.ldl_right ?? "—"} unit="dB HL" size="sm" />
-                    <Readout label="LDL left" value={data.psychoacoustics.ldl_left ?? "—"} unit="dB HL" size="sm" />
+                    <Readout label={t("results.clinical.ldlRight")} value={data.psychoacoustics.ldl_right ?? "—"} unit="dB HL" size="sm" />
+                    <Readout label={t("results.clinical.ldlLeft")} value={data.psychoacoustics.ldl_left ?? "—"} unit="dB HL" size="sm" />
                   </div>
                 )}
               </Panel>
 
               {/* -- questionnaires ---------------------------------------- */}
-              <Panel title="Validated instruments" bracketed>
+              <Panel title={t("results.clinical.instruments")} bracketed>
                 <div className="scroll-x">
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>Instrument</th>
+                        <th>{t("results.clinical.instrument")}</th>
                         <th className="num">Score</th>
                         <th>Grade</th>
-                        <th>Interpretation</th>
+                        <th>{t("results.clinical.interpretation")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -552,7 +556,7 @@ export default function Results() {
 
               {/* -- explainability ---------------------------------------- */}
               {prediction && Object.keys(prediction.explanations ?? {}).length > 0 && (
-                <Panel title="Why the model says this" bracketed>
+                <Panel title={t("results.clinical.whyModel")} bracketed>
                   <div className="stack stack-5">
                     <p className="meta">
                       {prediction.explanations[Object.keys(prediction.explanations)[0]]?.method}. Attributions sum
@@ -654,7 +658,7 @@ export default function Results() {
                         onClick={runWhatIf}
                         disabled={whatIfBusy || Object.keys(whatIf).length === 0}
                       >
-                        {whatIfBusy ? "Scoring…" : "Recompute"}
+                        {t(whatIfBusy ? "results.clinical.scoring" : "results.clinical.recompute")}
                       </button>
                       {whatIfResult && (
                         <button
@@ -698,7 +702,7 @@ export default function Results() {
 
             {/* -- sidebar ------------------------------------------------- */}
             <div className="stack stack-5">
-              <Panel title="Composite index" headPlain tight>
+              <Panel title={t("results.clinical.compositeIndex")} headPlain tight>
                 <div className="center stack stack-3">
                   <RadialGauge
                     value={tri?.score ?? null}
@@ -709,7 +713,7 @@ export default function Results() {
                   <p className="meta">{tri?.recommended_intensity}</p>
                 </div>
                 {tri?.components && (
-                  <Disclosure summary="Component breakdown">
+                  <Disclosure summary={t("results.clinical.componentBreakdown")}>
                     <div className="stack stack-1">
                       {tri.components.map((component: any) => (
                         <div key={component.key} className="row row--between">
@@ -731,7 +735,7 @@ export default function Results() {
                 )}
               </Panel>
 
-              <Panel title="Spectral signature" headPlain tight>
+              <Panel title={t("results.clinical.spectralSignature")} headPlain tight>
                 <div className="center">
                   <Fingerprint
                     signature={detail.derived?.spectral_signature}
@@ -742,24 +746,24 @@ export default function Results() {
               </Panel>
 
               {Object.keys(outputs).length > 0 && (
-                <Panel title="Projections" headPlain tight>
+                <Panel title={t("results.clinical.projections")} headPlain tight>
                   <div className="stack stack-3">
                     <Readout
-                      label="Predicted dominant frequency"
+                      label={t("results.clinical.predictedDominant")}
                       value={fmt.hz(outputs.dominant_hz)}
                       unit="Hz"
                       size="sm"
                       tone="data"
-                      note="from the hearing profile alone"
+                      note={t("results.clinical.fromHearingAlone")}
                     />
                     <Readout
-                      label="Predicted loudness"
+                      label={t("results.clinical.predictedLoudness")}
                       value={fmt.db(outputs.loudness_db_sl, 1)}
                       unit="dB SL"
                       size="sm"
                     />
                     <Readout
-                      label="Distress band"
+                      label={t("results.clinical.distressBand")}
                       value={fmt.titleCase(outputs.distress_class)}
                       size="sm"
                       note={
@@ -770,7 +774,7 @@ export default function Results() {
                     />
                     <hr className="rule rule--tight" />
                     <Readout
-                      label="Worsening risk, 6 months"
+                      label={t("results.clinical.worseningRisk")}
                       value={fmt.pct(outputs.worsening_risk, 0)}
                       size="md"
                       tone={
@@ -779,13 +783,13 @@ export default function Results() {
                       note={outputs.risk_action}
                     />
                     <Readout
-                      label="Therapy response"
+                      label={t("results.clinical.therapyResponse")}
                       value={fmt.pct(outputs.therapy_response, 0)}
                       size="md"
                       tone={(outputs.therapy_response ?? 0) >= 0.5 ? "ok" : "warn"}
                     />
                     <Readout
-                      label="Projected THI at 6 months"
+                      label={t("results.clinical.projectedThi")}
                       value={fmt.int(outputs.thi_6mo)}
                       unit="/100"
                       size="md"
@@ -800,7 +804,7 @@ export default function Results() {
               )}
 
               {/* -- coding ------------------------------------------------ */}
-              <Panel title="Coding" headPlain tight>
+              <Panel title={t("results.clinical.coding")} headPlain tight>
                 <div className="stack stack-2">
                   {data.coding.icd11.map((code: any) => (
                     <div key={code.code} className="stack stack-1">
@@ -827,7 +831,7 @@ export default function Results() {
 
           {/* -- trajectory ------------------------------------------------ */}
           {trajectory.length > 1 && (
-            <Panel title="Trajectory" bracketed>
+            <Panel title={t("results.clinical.trajectory")} bracketed>
               <TrendChart
                 points={trajectory}
                 height={230}
@@ -851,7 +855,7 @@ export default function Results() {
           {/* -- management plan ------------------------------------------- */}
           {data.management_plan?.program && (
             <Panel
-              title="Management plan"
+              title={t("results.clinical.managementPlan")}
               aside={
                 <Chip tone={data.management_plan.approved ? "ok" : "warn"} dot>
                   {data.management_plan.approved ? "clinician approved" : "AI draft"}
@@ -861,10 +865,10 @@ export default function Results() {
             >
               <div className="stack stack-4">
                 <div className="grid grid-4">
-                  <Readout label="Strategy" value={fmt.titleCase(data.management_plan.strategy)} size="sm" />
-                  <Readout label="Daily target" value={data.management_plan.daily_minutes_target} unit="min" size="sm" tone="signal" />
-                  <Readout label="Review in" value={data.management_plan.review_after_days} unit="days" size="sm" />
-                  <Readout label="Revision" value={data.management_plan.revision ?? "—"} size="sm" />
+                  <Readout label={t("results.clinical.strategy")} value={fmt.titleCase(data.management_plan.strategy)} size="sm" />
+                  <Readout label={t("results.clinical.dailyTarget")} value={data.management_plan.daily_minutes_target} unit="min" size="sm" tone="signal" />
+                  <Readout label={t("results.clinical.reviewIn")} value={data.management_plan.review_after_days} unit="days" size="sm" />
+                  <Readout label={t("results.clinical.revision")} value={data.management_plan.revision ?? "—"} size="sm" />
                 </div>
 
                 <div className="scroll-x">
@@ -872,10 +876,10 @@ export default function Results() {
                     <thead>
                       <tr>
                         <th>Block</th>
-                        <th>Family</th>
-                        <th>Schedule</th>
+                        <th>{t("results.clinical.family")}</th>
+                        <th>{t("results.clinical.schedule")}</th>
                         <th className="num">Minutes</th>
-                        <th>Mechanism</th>
+                        <th>{t("results.clinical.mechanism")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -975,34 +979,15 @@ const HEARING_TONE: Record<string, Tone> = {
   complete: "crit",
 };
 
-/** THI grade number → the sentence a patient should take away. */
-const THI_PLAIN: Record<number, { verdict: string; tone: Tone; body: string }> = {
-  1: {
-    verdict: "Slight",
-    tone: "ok",
-    body: "Your tinnitus is only noticeable in quiet surroundings and is easily covered by other sounds. It is not interfering with your sleep or your day.",
-  },
-  2: {
-    verdict: "Mild",
-    tone: "ok",
-    body: "Everyday sound covers your tinnitus and you forget about it while you are occupied. It may occasionally disturb your sleep.",
-  },
-  3: {
-    verdict: "Moderate",
-    tone: "warn",
-    body: "You notice your tinnitus even with background noise around you, though you can still get on with your day. This is the level at which sound therapy usually helps most.",
-  },
-  4: {
-    verdict: "Severe",
-    tone: "crit",
-    body: "You hear your tinnitus almost all the time, other sounds rarely cover it, and it is disturbing your sleep and interrupting your day.",
-  },
-  5: {
-    verdict: "Very severe",
-    tone: "crit",
-    body: "Your tinnitus is present constantly, your sleep is badly disrupted and most activities are difficult. This needs a combined audiology and psychological approach, not sound alone.",
-  },
-};
+/**
+ * THI grade number → the tone its verdict is shown in.
+ *
+ * Only the tone lives here now. The one-word verdict and the sentence a patient
+ * should take away are looked up under `results.severity.<grade>`, because they
+ * are the most-read prose on the most-read screen in the product and they have
+ * to be in the patient's own language.
+ */
+const THI_TONE: Record<number, Tone> = { 1: "ok", 2: "ok", 3: "warn", 4: "crit", 5: "crit" };
 
 /** Icons are foreground, so they take the accessible text variant of the tone. */
 function toneVar(tone: Tone): string {
@@ -1064,6 +1049,7 @@ function Finding({ tone, children }: { tone: "ok" | "warn" | "crit" | "info"; ch
 }
 
 function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
+  const { t } = useTranslation();
   const audiometry = report.audiometry ?? {};
   const psycho = report.psychoacoustics ?? {};
   const thi = report.questionnaires?.thi;
@@ -1080,52 +1066,70 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
 
   /* -- tinnitus severity -------------------------------------------------- */
   const gradeNumber: number | null = thi?.subscales?.grade_number ?? null;
-  const severity = gradeNumber ? THI_PLAIN[gradeNumber] : null;
+  const severity = gradeNumber
+    ? {
+        tone: THI_TONE[gradeNumber] ?? "data",
+        verdict: t(`results.severity.${gradeNumber}.verdict`),
+        body: t(`results.severity.${gradeNumber}.body`),
+      }
+    : null;
 
   /* -- important observations -------------------------------------------- */
   const observations: { tone: "ok" | "warn" | "crit" | "info"; text: string }[] = [];
   if (psycho.pitch_match_hz) {
     observations.push({
       tone: "info",
-      text: `Your tinnitus was matched to a tone at about ${fmt.hzFull(psycho.pitch_match_hz)} — ${
-        psycho.pitch_match_hz >= 4000 ? "a high pitch" : psycho.pitch_match_hz >= 1000 ? "a mid pitch" : "a low pitch"
-      }. Your sound therapy removes a band of sound at exactly that frequency, which is why it has a deliberate gap in it.`,
+      text: t("results.observation.pitchMatched", {
+        freq: fmt.hzFull(psycho.pitch_match_hz),
+        band: t(
+          psycho.pitch_match_hz >= 4000
+            ? "results.observation.pitchHigh"
+            : psycho.pitch_match_hz >= 1000
+              ? "results.observation.pitchMid"
+              : "results.observation.pitchLow"
+        ),
+      }),
     });
   }
   if (typeof psycho.loudness_match_db_sl === "number") {
     observations.push({
       tone: "info",
-      text: `Measured against your own hearing threshold, your tinnitus is only ${fmt.db(psycho.loudness_match_db_sl, 0)} dB loud. Most people are surprised by how small that number is — how much it intrudes depends far more on attention and stress than on volume, which is why treatment targets distress rather than loudness.`,
+      text: t("results.observation.loudness", { db: fmt.db(psycho.loudness_match_db_sl, 0) }),
     });
   }
   const ri = psycho.residual_inhibition?.category;
   if (ri === "Rebound") {
     observations.push({
       tone: "crit",
-      text: "Your tinnitus was louder after a masking sound rather than quieter. This matters: masking would make you worse, so your programme deliberately uses quiet sound below your tinnitus instead of covering it.",
+      text: t("results.observation.riRebound"),
     });
   } else if (ri === "Complete" || ri === "Partial") {
     observations.push({
       tone: "ok",
-      text: `Your tinnitus went quiet for a while after a masking sound (${ri.toLowerCase()} response). That is a good sign — it predicts you are likely to get relief from sound-based treatment.`,
+      // `ri` is the server's English token ("Complete"/"Partial"); it is
+      // translated through the same keys the psychoacoustics module uses so the
+      // word matches what the rest of the report calls it.
+      text: t("results.observation.riPositive", {
+        category: t(`procedures.ri.category.${ri.toLowerCase()}`, { defaultValue: ri }),
+      }),
     });
   }
   if (audiometry.notch) {
     observations.push({
       tone: "warn",
-      text: `Your hearing has a dip at ${fmt.hzFull(audiometry.notch.centre_hz)} in the pattern typically caused by noise exposure. Protecting your hearing from loud sound from now on is the single most useful thing you can do.`,
+      text: t("results.observation.notch", { freq: fmt.hzFull(audiometry.notch.centre_hz) }),
     });
   }
   if ((audiometry.asymmetry_db ?? 0) >= 15) {
     observations.push({
       tone: "warn",
-      text: `Your two ears differ by ${fmt.db(audiometry.asymmetry_db, 0)} dB. A difference this size is always checked further, and your clinician will have seen it flagged.`,
+      text: t("results.observation.asymmetry", { db: fmt.db(audiometry.asymmetry_db, 0) }),
     });
   }
   if (psycho.maskability?.category) {
     observations.push({
       tone: "info",
-      text: `How easily sound covers your tinnitus: ${String(psycho.maskability.category).toLowerCase()}. This is what decides how loud your therapy needs to be.`,
+      text: t("results.observation.maskability", { category: psycho.maskability.category }),
     });
   }
 
@@ -1134,32 +1138,33 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
   for (const flag of safety.flags ?? []) {
     risks.push({
       tone: flag.urgency === "routine" ? "info" : flag.urgency === "soon" ? "warn" : "crit",
-      text: `${flag.title} — ${flag.action}`,
+      text: t("results.risk.flag", { title: flag.title, action: flag.action }),
     });
   }
   if (typeof outputs.worsening_risk === "number") {
     const high = outputs.worsening_risk >= 0.5;
     risks.push({
       tone: high ? "crit" : outputs.worsening_risk >= 0.25 ? "warn" : "ok",
-      text: `Chance of your tinnitus getting worse over the next six months: ${fmt.pct(outputs.worsening_risk, 0)}${
-        high ? " — high enough that your clinician will want to review you sooner." : "."
-      } This is an estimate from a model, not a prediction about you personally.`,
+      text: t("results.risk.worsening", {
+        pct: fmt.pct(outputs.worsening_risk, 0),
+        qualifier: t(high ? "results.risk.worseningHigh" : "results.risk.worseningNormal"),
+      }),
     });
   }
   if (typeof outputs.therapy_response === "number") {
     risks.push({
       tone: outputs.therapy_response >= 0.5 ? "ok" : "warn",
-      text: `Estimated likelihood that sound therapy helps you: ${fmt.pct(outputs.therapy_response, 0)}.`,
+      text: t("results.risk.therapyResponse", { pct: fmt.pct(outputs.therapy_response, 0) }),
     });
   }
   if ((thi?.flags ?? []).includes("catastrophic_ideation_item")) {
     risks.push({
       tone: "crit",
-      text: "You answered 'yes' to feeling unable to escape or cope with your tinnitus. That answer is taken seriously on its own, regardless of your total score, and psychological support is part of your plan.",
+      text: t("results.risk.catastrophic"),
     });
   }
   if (safety.count === 0 && risks.length === 0) {
-    risks.push({ tone: "ok", text: "Nothing on your assessment needs urgent medical attention." });
+    risks.push({ tone: "ok", text: t("results.risk.allClear") });
   }
 
   /* -- what this means ---------------------------------------------------- */
@@ -1174,42 +1179,43 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
    */
   const meaning = (() => {
     const body: string[] = [];
+    // Three separate headline keys rather than one with optional clauses
+    // spliced in. The "and your hearing is graded X" clause attaches at a
+    // different point in Tamil and Hindi sentence order, so building it by
+    // concatenation would produce grammatical English and broken everything
+    // else.
     const headline = severity
-      ? `Your tinnitus is currently causing ${severity.verdict.toLowerCase()} interference with everyday life${
-          grade ? `, and your hearing is graded ${grade.toLowerCase()}` : ""
-        }.`
+      ? grade
+        ? t("results.meaning.headlineBoth", { severity: severity.verdict, grade })
+        : t("results.meaning.headlineSeverityOnly", { severity: severity.verdict })
       : grade
-        ? `Your hearing is graded ${grade.toLowerCase()}. The tinnitus questionnaire was not completed, so severity has not been graded yet.`
-        : "This assessment is not complete enough to summarise yet.";
+        ? t("results.meaning.headlineGradeOnly", { grade })
+        : t("results.meaning.headlineIncomplete");
 
     if (grade && hearingTone !== "ok") {
-      body.push(
-        "Hearing loss and tinnitus almost always travel together. The quieter parts of the sound world stop reaching your brain, and it compensates by generating activity of its own — which is what you hear. That is why treating the hearing loss is often the single most effective thing for the tinnitus, and why sound therapy works by giving your brain something real to listen to instead."
-      );
+      body.push(t("results.meaning.hearingLoss"));
     } else if (grade) {
-      body.push(
-        "Your hearing is in the normal range, which is common and does not make the tinnitus any less real. It usually means the loss is in a region a standard hearing test does not reach, or in the way sound is processed rather than detected."
-      );
+      body.push(t("results.meaning.hearingNormal"));
     }
 
     if (severity) {
       body.push(
-        gradeNumber && gradeNumber >= 4
-          ? "A score in this range means tinnitus is taking up a large part of your day, and that is treatable even when the sound itself does not go away. The aim of treatment is not silence — it is getting to the point where the sound is there and you are not listening to it."
-          : "Most people at this level improve over weeks to months rather than days, and the improvement usually shows up as noticing it less rather than it becoming quieter."
+        t(
+          gradeNumber && gradeNumber >= 4
+            ? "results.meaning.severityHigh"
+            : "results.meaning.severityModerate"
+        )
       );
     }
 
     if (psycho.pitch_match_hz) {
       body.push(
-        `Your tinnitus was matched to a tone near ${fmt.hzFull(psycho.pitch_match_hz)}. That is the frequency your therapy is built around, and it is why your sound has a deliberate gap in it at that pitch.`
+        t("results.meaning.pitchBuiltAround", { freq: fmt.hzFull(psycho.pitch_match_hz) })
       );
     }
 
     if ((safety.count ?? 0) === 0) {
-      body.push(
-        "None of the safety checks were triggered. Nothing in this assessment points to a cause that needs urgent medical investigation."
-      );
+      body.push(t("results.meaning.noSafetyFlags"));
     }
 
     return { headline, body };
@@ -1245,75 +1251,85 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
   const steps: ReactNode[] = [];
   for (const flag of (safety.flags ?? []).filter((f: any) => f.urgency !== "routine").slice(0, 2)) {
     steps.push(
-      <>
-        <strong>{flag.title}.</strong> {flag.action}
-      </>
+      <Trans
+        i18nKey="results.steps.flag"
+        components={[<strong key="0" />]}
+        values={{ title: flag.title, action: flag.action }}
+      />
     );
   }
   if (plan?.program) {
     steps.push(
-      <>
-        <strong>Start your sound programme</strong> — {plan.daily_minutes_target} minutes a day, made from these
-        measurements. <Link to="/therapy">Open your programme</Link>.
-      </>
+      <Trans
+        i18nKey="results.steps.startProgramme"
+        components={[<strong key="0" />, <Link key="1" to="/therapy" />]}
+        values={{ minutes: plan.daily_minutes_target }}
+      />
     );
   }
   steps.push(
-    <>
-      <strong>Rate your tinnitus before and after each therapy block.</strong> Two taps. It is what lets the
-      programme work out which sounds actually help <em>you</em> rather than on average.{" "}
-      <Link to="/therapy">Open your programme</Link>.
-    </>
+    <Trans
+      i18nKey="results.steps.rate"
+      components={[<strong key="0" />, <em key="1" />, <Link key="2" to="/therapy" />]}
+    />
   );
   if (plan?.review_after_days) {
     steps.push(
-      <>
-        <strong>Review in {plan.review_after_days} days.</strong> Your clinician will look at your session
-        history and adherence, and the programme is adjusted from what actually helped you.{" "}
-        <Link to="/consultation">See your appointments</Link>.
-      </>
+      <Trans
+        i18nKey="results.steps.review"
+        components={[<strong key="0" />, <Link key="1" to="/consultation" />]}
+        values={{ days: plan.review_after_days }}
+      />
     );
   }
 
   return (
     <div className="stack stack-5">
       <div className="row row--between row--baseline">
-        <span className="label label--signal">Your results in plain language</span>
-        <span className="meta">Assessed {fmt.date(report.meta?.assessment_date)}</span>
+        <span className="label label--signal">{t("results.plain.label")}</span>
+        <span className="meta">
+          {t("results.plain.assessedOn", { date: fmt.date(report.meta?.assessment_date) })}
+        </span>
       </div>
 
       {/* -- the two headline verdicts ------------------------------------ */}
       <div className="grid grid-2">
         <StatusCard
           icon={IconEar}
-          label="Overall hearing"
-          verdict={grade ?? "Not measured"}
+          label={t("results.plain.overallHearing")}
+          verdict={grade ?? t("results.plain.notMeasured")}
           tone={hearingTone}
           meter={
             typeof betterPta === "number"
-              ? { value: Math.max(0, betterPta), max: 90, caption: `Better ear averages ${fmt.db(betterPta, 0)} dB HL` }
+              ? {
+                  value: Math.max(0, betterPta),
+                  max: 90,
+                  caption: t("results.plain.betterEarAverages", { value: fmt.db(betterPta, 0) }),
+                }
               : undefined
           }
         >
           {grade
-            ? audiometry.who_grade_detail ??
-              "Graded on the average of your better ear against the WHO 2021 scale."
-            : "No hearing thresholds were recorded for this assessment."}
+            ? audiometry.who_grade_detail ?? t("results.plain.whoGradeDefault")
+            : t("results.plain.noThresholds")}
         </StatusCard>
 
         <StatusCard
           icon={IconWave}
-          label="Tinnitus severity"
-          verdict={severity?.verdict ?? "Not scored"}
+          label={t("results.plain.tinnitusSeverity")}
+          verdict={severity?.verdict ?? t("results.plain.notScored")}
           tone={severity?.tone ?? "data"}
           meter={
             typeof thi?.score === "number"
-              ? { value: thi.score, max: 100, caption: `Handicap score ${thi.score} out of 100` }
+              ? {
+                  value: thi.score,
+                  max: 100,
+                  caption: t("results.plain.handicapScore", { score: thi.score }),
+                }
               : undefined
           }
         >
-          {severity?.body ??
-            "The tinnitus handicap questionnaire was not completed, so severity could not be graded."}
+          {severity?.body ?? t("results.plain.notGradedBody")}
         </StatusCard>
       </div>
 
@@ -1324,7 +1340,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
           separate destination, which meant navigating away from your results to
           look at a visualisation of them. */}
       <div className="grid grid-sidebar meaning" style={{ ["--aside" as string]: "min(360px, 42%)" }}>
-        <Panel title="What this means" bracketed>
+        <Panel title={t("results.plain.whatThisMeans")} bracketed>
           <div className="stack stack-3">
             <p className="meaning__lead">{meaning.headline}</p>
             {meaning.body.map((paragraph, i) => (
@@ -1335,8 +1351,8 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
           </div>
         </Panel>
 
-        <Panel title="Inside your ear" bracketed headPlain>
-          <Suspense fallback={<Loading label="Loading 3D model" rows={2} />}>
+        <Panel title={t("results.plain.insideYourEar")} bracketed headPlain>
+          <Suspense fallback={<Loading label={t("results.plain.loading3d")} rows={2} />}>
             <EarModel
               thresholds={earModel?.thresholds}
               pitchHz={earModel?.pitch_match_hz}
@@ -1345,50 +1361,72 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
             />
           </Suspense>
           <p className="meta" style={{ marginTop: "var(--s3)" }}>
-            {earModel
-              ? "Each dot is a group of hair cells, placed at the pitch it responds to. Red is where your hearing test found the most loss — and the marker is your tinnitus, sitting inside it. That correspondence is the mechanism, not a coincidence."
-              : "Once you complete a hearing test, your own thresholds are mapped onto this cochlea and your tinnitus frequency is marked."}
+            {t(earModel ? "results.plain.cochleaBody" : "results.plain.cochleaEmpty")}
           </p>
           <p className="meta dim" style={{ fontSize: "var(--fs-micro)" }}>
-            Drag to rotate · scroll to zoom
+            {t("results.plain.dragToRotate")}
           </p>
         </Panel>
       </div>
 
       {/* -- key findings -------------------------------------------------- */}
-      <Panel title="Key findings" bracketed>
+      <Panel title={t("results.plain.keyFindings")} bracketed>
         <ul className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
           {severity && (
             <Finding tone={severity.tone === "ok" ? "ok" : severity.tone === "warn" ? "warn" : "crit"}>
-              Your tinnitus is causing <strong>{severity.verdict.toLowerCase()}</strong> interference with daily
-              life{typeof thi?.score === "number" ? ` (${thi.score}/100)` : ""}. A fall of 7 points or more at
-              your next assessment is a real improvement rather than measurement noise.
+              <Trans
+                i18nKey="results.finding.severity"
+                components={[<strong key="0" />]}
+                values={{
+                  severity: severity.verdict,
+                  score:
+                    typeof thi?.score === "number"
+                      ? t("results.finding.severityScore", { score: thi.score })
+                      : "",
+                }}
+              />
             </Finding>
           )}
           {grade && (
             <Finding tone={hearingTone === "ok" ? "ok" : hearingTone === "warn" ? "warn" : "crit"}>
-              Your hearing is graded <strong>{grade.toLowerCase()}</strong>
-              {typeof betterPta === "number" ? `, averaging ${fmt.db(betterPta, 0)} dB HL in your better ear` : ""}.
-              {hearingTone !== "ok" ? " Hearing loss and tinnitus travel together — treating the loss usually helps the tinnitus." : ""}
+              <Trans
+                i18nKey="results.finding.hearing"
+                components={[<strong key="0" />]}
+                values={{
+                  grade,
+                  average:
+                    typeof betterPta === "number"
+                      ? t("results.finding.hearingAverage", { value: fmt.db(betterPta, 0) })
+                      : "",
+                  note: hearingTone !== "ok" ? t("results.finding.hearingNote") : "",
+                }}
+              />
             </Finding>
           )}
           {psycho.pitch_match_hz && (
             <Finding tone="info">
-              Your tinnitus was matched at <strong>{fmt.hzFull(psycho.pitch_match_hz)}</strong>, which is inside
-              the region where your hearing is weakest. That correspondence is the mechanism, measured on your own
-              data.
+              <Trans
+                i18nKey="results.finding.pitch"
+                components={[<strong key="0" />]}
+                values={{ freq: fmt.hzFull(psycho.pitch_match_hz) }}
+              />
             </Finding>
           )}
           {plan?.strategy && (
             <Finding tone="ok">
-              A <strong>{fmt.titleCase(plan.strategy).toLowerCase()}</strong> sound programme was generated from
-              these measurements, {plan.daily_minutes_target} minutes a day.
+              <Trans
+                i18nKey="results.finding.plan"
+                components={[<strong key="0" />]}
+                values={{
+                  strategy: fmt.titleCase(plan.strategy),
+                  minutes: plan.daily_minutes_target,
+                }}
+              />
             </Finding>
           )}
           {safety.count === 0 && (
             <Finding tone="ok">
-              None of the nine safety checks were triggered — nothing here suggests a cause that needs urgent
-              medical investigation.
+              {t("results.finding.safetyClear")}
             </Finding>
           )}
         </ul>
@@ -1396,11 +1434,9 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
 
       {/* -- observations + risks ------------------------------------------ */}
       <div className="grid grid-2">
-        <Panel title="Important observations" bracketed>
+        <Panel title={t("results.plain.importantObservations")} bracketed>
           {observations.length === 0 ? (
-            <p className="meta">
-              The optional tinnitus matching step was not completed, so there is nothing to report here yet.
-            </p>
+            <p className="meta">{t("results.plain.noObservations")}</p>
           ) : (
             <ul className="stack stack-3" style={{ listStyle: "none", padding: 0 }}>
               {observations.map((item, i) => (
@@ -1413,7 +1449,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
         </Panel>
 
         <Panel
-          title="Risk indicators"
+          title={t("results.plain.riskIndicators")}
           tone={safety.count > 0 && safety.highest_urgency !== "routine" ? "crit" : "default"}
           aside={safety.count > 0 ? <UrgencyChip urgency={safety.highest_urgency} /> : undefined}
           bracketed

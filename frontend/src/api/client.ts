@@ -591,6 +591,20 @@ export const api = {
     register: (body: Record<string, unknown>) =>
       request<Session>("/api/auth/register", { method: "POST", body, scoped: false }),
     me: () => request<any>("/api/auth/me", { scoped: false }),
+    /**
+     * Persist the signed-in user's language preference.
+     *
+     * Unscoped on purpose: a clinician who is acting on a patient's record is
+     * still setting *their own* interface language, and letting the acting
+     * `patient_id` ride along on this call would be an invitation for the server
+     * to one day interpret it as "set the patient's language".
+     */
+    setLocale: (locale: string) =>
+      request<{ locale: string }>("/api/auth/locale", {
+        method: "PATCH",
+        body: { locale },
+        scoped: false,
+      }),
     demoAccounts: () =>
       request<{ accounts: { email: string; password: string; role: string; full_name: string; mrn: string | null }[]; seeded: boolean }>(
         "/api/auth/demo-accounts",

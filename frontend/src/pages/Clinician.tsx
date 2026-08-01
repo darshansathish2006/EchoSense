@@ -12,6 +12,8 @@
 
 import { Fragment, lazy, Suspense, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   api,
   ApiError,
@@ -33,7 +35,7 @@ import {
   fmt,
   useAsync,
 } from "../components/ui";
-import { MODALITY_LABEL, APPOINTMENT_STATUS_TONE } from "../components/Appointment";
+import { modalityLabel, APPOINTMENT_STATUS_TONE } from "../components/Appointment";
 import { IconAlert, IconCheck, IconDownload, IconEar, IconWave } from "../components/icons";
 import { DistributionBars } from "../components/charts";
 
@@ -71,7 +73,7 @@ const SEVERITY_TONE: Record<CriticalCase["severity"], "crit" | "warn"> = {
   high: "warn",
 };
 
-function criticalCases(rows: CaseloadRow[]): CriticalCase[] {
+function criticalCases(t: TFunction, rows: CaseloadRow[]): CriticalCase[] {
   const out: CriticalCase[] = [];
 
   for (const row of rows) {
@@ -80,30 +82,30 @@ function criticalCases(rows: CaseloadRow[]): CriticalCase[] {
 
     if (row.highest_urgency === "emergency") {
       severity = "emergency";
-      reasons.push("Emergency-level red flag on the last assessment");
+      reasons.push(t("clinician.reason.emergencyFlag"));
     } else if (row.highest_urgency === "urgent") {
       severity = "critical";
-      reasons.push("Urgent red flag on the last assessment");
+      reasons.push(t("clinician.reason.urgentFlag"));
     }
 
     // Grade 5 is the top THI band — "always heard, sleep badly disturbed".
     if (row.thi_grade?.includes("Catastrophic")) {
       severity = severity === "emergency" ? severity : "critical";
-      reasons.push(`Extreme severity — handicap ${row.thi_score ?? "?"}/100`);
+      reasons.push(t("clinician.reason.extremeSeverity", { score: row.thi_score ?? "?" }));
     } else if (row.thi_grade?.includes("Severe")) {
       severity = severity ?? "high";
-      reasons.push(`Severe handicap — ${row.thi_score ?? "?"}/100`);
+      reasons.push(t("clinician.reason.severeHandicap", { score: row.thi_score ?? "?" }));
     }
 
     if ((row.worsening_risk ?? 0) >= 0.5) {
       severity = severity ?? "high";
-      reasons.push(`Modelled worsening risk ${fmt.pct(row.worsening_risk, 0)}`);
+      reasons.push(t("clinician.reason.worseningRisk", { pct: fmt.pct(row.worsening_risk, 0) }));
     }
 
     // A deterioration past the MCID is a real change, not measurement noise.
     if ((row.thi_change ?? 0) >= 7) {
       severity = severity ?? "high";
-      reasons.push(`Deteriorated ${fmt.signed(row.thi_change, 0)} points since baseline`);
+      reasons.push(t("clinician.reason.deteriorated", { points: fmt.signed(row.thi_change, 0) }));
     }
 
     if (severity) out.push({ row, severity, reasons });
@@ -116,6 +118,7 @@ function criticalCases(rows: CaseloadRow[]): CriticalCase[] {
 }
 
 export default function Clinician() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const actAsPatient = useSession((s) => s.actAsPatient);
   const toast = useSession((s) => s.toast);
@@ -135,9 +138,9 @@ export default function Clinician() {
     setExporting(true);
     try {
       const filename = await api.reports.downloadResearchExtract();
-      toast(`Downloaded ${filename}`, "ok");
+      toast(t("clinician.downloaded", { filename }), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not build the extract.", "crit");
+      toast(error instanceof ApiError ? error.message : t("clinician.extractFailed"), "crit");
     } finally {
       setExporting(false);
     }
@@ -180,26 +183,28 @@ export default function Clinician() {
     try {
       await api.clinician.acknowledge(alertId);
       await Promise.all([alerts.reload(), caseload.reload()]);
-      toast("Alert acknowledged.", "ok");
+      toast(t("clinician.alertAcknowledged"), "ok");
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not acknowledge.", "crit");
+      toast(error instanceof ApiError ? error.message : t("clinician.acknowledgeFailed"), "crit");
     }
   }
 
-  if (caseload.loading) return <Loading label="Loading caseload" rows={5} />;
+  if (caseload.loading) return <Loading label={t("clinician.loading")} rows={5} />;
   if (caseload.error) return <ErrorState error={caseload.error} retry={caseload.reload} />;
 
-  const critical = criticalCases(caseload.data ?? []);
+  const critical = criticalCases(t, caseload.data ?? []);
 
   return (
     <div className="stack stack-6">
       <header className="row row--between">
         <div className="stack stack-1">
-          <span className="label label--signal">Clinician console</span>
-          <h1>Caseload</h1>
+          <span className="label label--signal">{t("clinician.label")}</span>
+          <h1>{t("clinician.title")}</h1>
           <p className="meta">
-            {caseload.data?.length ?? 0} assigned patients · {alerts.data?.length ?? 0} open alerts · ranked
-            by clinical priority
+            {t("clinician.subtitle", {
+              patients: caseload.data?.length ?? 0,
+              alerts: alerts.data?.length ?? 0,
+            })}
           </p>
         </div>
         <div className="row row--tight">
@@ -210,7 +215,7 @@ export default function Clinician() {
             disabled={exporting}
           >
             <IconDownload size={15} />
-            {exporting ? "Preparing…" : "Research extract"}
+            {t(exporting ? "clinician.preparing" : "clinician.researchExtract")}
           </button>
         </div>
       </header>
@@ -220,11 +225,11 @@ export default function Clinician() {
         <Panel
           tone="crit"
           bracketed
-          title={`${critical.length} patient${critical.length > 1 ? "s" : ""} needing attention`}
+          title={t("clinician.critical.title", { count: critical.length })}
           aside={
             <span className="row row--tight row--nowrap meta">
               <IconAlert size={14} style={{ color: "var(--crit-ink)" }} />
-              Extreme severity, high risk or an emergency-level finding
+              {t("clinician.critical.aside")}
             </span>
           }
         >
@@ -234,14 +239,16 @@ export default function Clinician() {
                 <div className="critcase__head">
                   <div className="row row--tight row--nowrap" style={{ minWidth: 0 }}>
                     <Chip tone={SEVERITY_TONE[severity]} dot>
-                      {severity === "emergency" ? "Emergency" : severity === "critical" ? "Critical" : "High risk"}
+                      {t(`clinician.critical.${severity}`)}
                     </Chip>
                     <strong className="critcase__name">{row.full_name}</strong>
                     <span className="meta mono nowrap">{row.mrn}</span>
                   </div>
                   <div className="row row--tight row--nowrap">
                     <span className="meta nowrap">
-                      Assessed {row.last_assessment ? fmt.ago(row.last_assessment) : "never"}
+                      {t("clinician.critical.assessedWhen", {
+                        when: row.last_assessment ? fmt.ago(row.last_assessment) : t("common.never"),
+                      })}
                     </span>
                     <button
                       type="button"
@@ -249,10 +256,10 @@ export default function Clinician() {
                       onClick={() => setExpanded(expanded === row.patient_id ? null : row.patient_id)}
                       aria-expanded={expanded === row.patient_id}
                     >
-                      Quick view
+                      {t("clinician.critical.quickView")}
                     </button>
                     <button type="button" className="btn btn--sm btn--ghost" onClick={() => openPatient(row)}>
-                      Open record
+                      {t("clinician.critical.openRecord")}
                     </button>
                   </div>
                 </div>
@@ -271,23 +278,27 @@ export default function Clinician() {
       {/* -- service summary ------------------------------------------------- */}
       <div className="grid grid-4">
         <Panel tight>
-          <Readout label="Patients" value={cohort.data?.n_patients ?? "—"} size="md" />
+          <Readout label={t("clinician.summary.patients")} value={cohort.data?.n_patients ?? "—"} size="md" />
         </Panel>
         <Panel tight>
           <Readout
-            label="Open alerts"
+            label={t("clinician.summary.openAlerts")}
             value={cohort.data?.open_alerts ?? "—"}
             size="md"
             tone={(cohort.data?.open_alerts ?? 0) > 0 ? "warn" : "ok"}
           />
         </Panel>
         <Panel tight>
-          <Readout label="Mean THI" value={fmt.num(cohort.data?.thi?.mean, 1)} unit="/100" size="md" tone="data" />
+          <Readout label={t("clinician.summary.meanThi")} value={fmt.num(cohort.data?.thi?.mean, 1)} unit="/100" size="md" tone="data" />
         </Panel>
         <Panel tight>
           <Readout
-            label="Next appointment"
-            value={appointments.data?.[0] ? fmt.dateTime(appointments.data[0].scheduled_for) : "none"}
+            label={t("clinician.summary.nextAppointment")}
+            value={
+              appointments.data?.[0]
+                ? fmt.dateTime(appointments.data[0].scheduled_for)
+                : t("clinician.summary.none")
+            }
             size="sm"
             note={appointments.data?.[0]?.patient_name}
           />
@@ -299,21 +310,21 @@ export default function Clinician() {
         <div className="btn-group">
           {(
             [
-              ["all", "All"],
-              ["flagged", "Flagged"],
-              ["unassessed", "Never assessed"],
-              ["disengaged", "Disengaged"],
-            ] as [Filter, string][]
-          ).map(([key, label]) => (
+              "all",
+              "flagged",
+              "unassessed",
+              "disengaged",
+            ] as Filter[]
+          ).map((key) => (
             <button key={key} type="button" className="btn btn--sm" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {label}
+              {t(`clinician.filter.${key}`)}
             </button>
           ))}
         </div>
         <input
           className="input"
           style={{ maxWidth: 260 }}
-          placeholder="Search name or MRN"
+          placeholder={t("clinician.searchPlaceholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -322,22 +333,22 @@ export default function Clinician() {
       {/* -- caseload table -------------------------------------------------- */}
       <Panel flush bracketed>
         {rows.length === 0 ? (
-          <EmptyState title="No patients match" body="Try a different filter or clear the search." />
+          <EmptyState title={t("clinician.noMatchTitle")} body={t("clinician.noMatchBody")} />
         ) : (
           <div className="scroll-x">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="num">Priority</th>
-                  <th>Patient</th>
-                  <th>Flags</th>
-                  <th className="num">THI</th>
-                  <th className="num">Δ THI</th>
-                  <th className="num">TRI</th>
-                  <th className="num">Risk</th>
-                  <th className="num">Adherence</th>
-                  <th className="num">Last seen</th>
-                  <th aria-label="Case details" />
+                  <th className="num">{t("clinician.table.priority")}</th>
+                  <th>{t("clinician.table.patient")}</th>
+                  <th>{t("clinician.table.flags")}</th>
+                  <th className="num">{t("clinician.table.thi")}</th>
+                  <th className="num">{t("clinician.table.thiDelta")}</th>
+                  <th className="num">{t("clinician.table.tri")}</th>
+                  <th className="num">{t("clinician.table.risk")}</th>
+                  <th className="num">{t("clinician.table.adherence")}</th>
+                  <th className="num">{t("clinician.table.lastSeen")}</th>
+                  <th aria-label={t("clinician.table.caseDetails")} />
                 </tr>
               </thead>
               <tbody>
@@ -444,7 +455,7 @@ export default function Clinician() {
                         }}
                       >
                         <IconEar size={14} />
-                        {expanded === row.patient_id ? "Hide" : "Quick view"}
+                        {t(expanded === row.patient_id ? "clinician.table.hide" : "clinician.table.quickView")}
                       </button>
                     </td>
                   </tr>
@@ -464,13 +475,9 @@ export default function Clinician() {
       </Panel>
 
       {/* -- triage reasoning ------------------------------------------------ */}
-      <Panel title="Why this order" bracketed>
+      <Panel title={t("clinician.triage.title")} bracketed>
         <div className="stack stack-3">
-          <p className="meta">
-            Priority is a weighted score, not a black box. Safety flags dominate deliberately: an urgent red flag
-            contributes up to 40 points, while a maximal THI contributes 14. That ordering is a clinical judgement
-            encoded in the ranking, and it is visible so it can be argued with.
-          </p>
+          <p className="meta">{t("clinician.triage.body")}</p>
           {rows.slice(0, 6).map((row) => (
             <div key={row.patient_id} className="row row--top row--tight">
               <span
@@ -481,7 +488,9 @@ export default function Clinician() {
               </span>
               <strong style={{ fontSize: "var(--fs-tiny)", minWidth: 130 }}>{row.full_name}</strong>
               <span className="meta" style={{ flex: 1 }}>
-                {row.triage_reasons.length ? row.triage_reasons.join(" · ") : "No priority drivers — routine review."}
+                {row.triage_reasons.length
+                  ? row.triage_reasons.join(" · ")
+                  : t("clinician.triage.noDrivers")}
               </span>
             </div>
           ))}
@@ -490,10 +499,10 @@ export default function Clinician() {
 
       {/* -- cohort ---------------------------------------------------------- */}
       {cohort.data && cohort.data.n_assessed > 0 && (
-        <Panel title="Service analytics" bracketed>
+        <Panel title={t("clinician.analytics.title")} bracketed>
           <div className="grid grid-3">
             <div className="stack stack-2">
-              <span className="label">THI distribution</span>
+              <span className="label">{t("clinician.analytics.thiDistribution")}</span>
               <DistributionBars data={cohort.data.thi.distribution} tone="signal" />
             </div>
             <div className="stack stack-2">
@@ -526,11 +535,11 @@ export default function Clinician() {
 
       {/* -- alerts ---------------------------------------------------------- */}
       <div className="grid grid-2">
-        <Panel title="All open alerts" bracketed>
+        <Panel title={t("clinician.alerts.title")} bracketed>
           {alerts.loading ? (
             <Loading rows={3} />
           ) : (alerts.data ?? []).length === 0 ? (
-            <EmptyState title="No open alerts" body="Nothing needs your attention right now." />
+            <EmptyState title={t("clinician.alerts.emptyTitle")} body={t("clinician.alerts.emptyBody")} />
           ) : (
             <div className="stack stack-3">
               {(alerts.data ?? []).map((alert) => (
@@ -547,7 +556,7 @@ export default function Clinician() {
                       className="btn btn--sm btn--ghost"
                       onClick={() => acknowledge(alert.id)}
                       aria-label={`Acknowledge: ${alert.title}`}
-                      title="Acknowledge"
+                      title={t("clinician.acknowledge")}
                     >
                       <IconCheck size={14} />
                     </button>
@@ -555,7 +564,7 @@ export default function Clinician() {
                   <span className="meta">
                     {alert.patient_name} · {fmt.ago(alert.created_at)} · {alert.kind}
                   </span>
-                  <Disclosure summary="Detail">
+                  <Disclosure summary={t("clinician.alerts.detail")}>
                     <p className="meta">{alert.detail}</p>
                   </Disclosure>
                 </div>
@@ -585,9 +594,10 @@ export default function Clinician() {
  * list where most rows are never opened.
  */
 function CaseDetail({ row, onOpen }: { row: CaseloadRow; onOpen(): void }) {
+  const { t } = useTranslation();
   const overview = useAsync(() => api.clinician.overview(row.patient_id), [row.patient_id]);
 
-  if (overview.loading) return <Loading label="Loading case" rows={2} />;
+  if (overview.loading) return <Loading label={t("clinician.case.loading")} rows={2} />;
   if (overview.error) return <ErrorState error={overview.error} retry={overview.reload} />;
 
   const ear: EarModelInputs | null = overview.data?.ear_model ?? null;
@@ -596,7 +606,7 @@ function CaseDetail({ row, onOpen }: { row: CaseloadRow; onOpen(): void }) {
   return (
     <div className="casedetail">
       <div className="casedetail__model">
-        <Suspense fallback={<Loading label="Loading 3D model" rows={2} />}>
+        <Suspense fallback={<Loading label={t("clinician.case.loading3d")} rows={2} />}>
           <EarModel
             thresholds={ear?.thresholds}
             pitchHz={ear?.pitch_match_hz}
@@ -609,16 +619,16 @@ function CaseDetail({ row, onOpen }: { row: CaseloadRow; onOpen(): void }) {
       <div className="casedetail__facts">
         <dl className="factlist">
           <div>
-            <dt>Hearing</dt>
+            <dt>{t("clinician.case.hearing")}</dt>
             <dd>
-              {ear?.hearing_grade ?? "Not graded"}
+              {ear?.hearing_grade ?? t("clinician.case.notGraded")}
               {ear?.pitch_match_hz && (
                 <span className="factlist__note">Percept {fmt.hzFull(ear.pitch_match_hz)}</span>
               )}
             </dd>
           </div>
           <div>
-            <dt>Handicap</dt>
+            <dt>{t("clinician.case.handicap")}</dt>
             <dd>
               {row.thi_score ?? "—"}
               <span className="factlist__unit">/100</span>
@@ -628,21 +638,21 @@ function CaseDetail({ row, onOpen }: { row: CaseloadRow; onOpen(): void }) {
             </dd>
           </div>
           <div>
-            <dt>Since baseline</dt>
+            <dt>{t("clinician.case.sinceBaseline")}</dt>
             <dd>
               {change ? fmt.signed(change.delta, 0) : "—"}
               {change && <span className="factlist__note">{fmt.titleCase(change.direction)}</span>}
             </dd>
           </div>
           <div>
-            <dt>Worsening risk</dt>
+            <dt>{t("clinician.case.worseningRisk")}</dt>
             <dd>
               {fmt.pct(row.worsening_risk, 0)}
               {row.risk_band && <span className="factlist__note">{fmt.titleCase(row.risk_band)}</span>}
             </dd>
           </div>
           <div>
-            <dt>Adherence</dt>
+            <dt>{t("clinician.case.adherence")}</dt>
             <dd>{fmt.pct100(row.adherence_pct, 0)}</dd>
           </div>
         </dl>
@@ -683,6 +693,7 @@ function AppointmentsPanel({
   onError(message: string): void;
   onSaved(message: string): void;
 }) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -695,20 +706,24 @@ function AppointmentsPanel({
       onSaved(message);
       onChanged();
     } catch (error) {
-      onError(error instanceof ApiError ? error.message : "Could not update the appointment.");
+      onError(error instanceof ApiError ? error.message : t("clinician.appointments.updateFailed"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Panel title="Upcoming appointments" bracketed aside={<Chip tone="ghost">{appointments.length}</Chip>}>
+    <Panel
+      title={t("clinician.appointments.title")}
+      bracketed
+      aside={<Chip tone="ghost">{appointments.length}</Chip>}
+    >
       {loading ? (
-        <Loading label="Loading appointments" rows={2} />
+        <Loading label={t("clinician.appointments.loading")} rows={2} />
       ) : appointments.length === 0 ? (
         <EmptyState
-          title="Nothing scheduled"
-          body="Patients book from their consultation screen. Slots come from your working pattern above."
+          title={t("clinician.appointments.emptyTitle")}
+          body={t("clinician.appointments.emptyBody")}
         />
       ) : (
         <div className="stack stack-3">
@@ -728,8 +743,8 @@ function AppointmentsPanel({
                     )}
                   </div>
                   <span className="meta">
-                    {fmt.dateTime(appointment.scheduled_for)} · {appointment.duration_minutes} min ·{" "}
-                    {MODALITY_LABEL[appointment.modality] ?? fmt.titleCase(appointment.modality)}
+                    {fmt.dateTime(appointment.scheduled_for)} ·{" "}
+                    {fmt.duration(appointment.duration_minutes)} · {modalityLabel(t, appointment.modality)}
                   </span>
                 </div>
                 <div className="row row--tight row--nowrap">
@@ -738,7 +753,7 @@ function AppointmentsPanel({
                       type="button"
                       className="btn btn--sm btn--primary"
                       disabled={busy}
-                      onClick={() => void update(appointment.id, { status: "scheduled" }, "Appointment confirmed.")}
+                      onClick={() => void update(appointment.id, { status: "scheduled" }, t("clinician.appointments.confirmed"))}
                     >
                       <IconCheck size={14} />
                       Confirm
@@ -754,7 +769,11 @@ function AppointmentsPanel({
                       }}
                     >
                       <IconWave size={14} />
-                      {appointment.has_meeting_link ? "Edit link" : "Add link"}
+                      {t(
+                        appointment.has_meeting_link
+                          ? "clinician.appointments.editLink"
+                          : "clinician.appointments.addLink"
+                      )}
                     </button>
                   )}
                 </div>
@@ -784,21 +803,24 @@ function AppointmentsPanel({
                   style={{ marginTop: "var(--s3)" }}
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void update(appointment.id, { meeting_link: draft.trim() }, "Meeting link saved.");
+                    void update(appointment.id, { meeting_link: draft.trim() }, t("clinician.appointments.linkSaved"));
                   }}
                 >
-                  <Field label="Meeting link" hint="Google Meet, Zoom or Teams. Leave empty to remove.">
+                  <Field
+                    label={t("clinician.appointments.meetingLink")}
+                    hint={t("clinician.appointments.meetingLinkHint")}
+                  >
                     <input
                       className="input"
                       type="url"
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      placeholder="https://meet.google.com/abc-defg-hij"
+                      placeholder={t("clinician.appointments.linkPlaceholder")}
                     />
                   </Field>
                   <div className="row row--tight">
                     <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>
-                      {busy ? "Saving…" : "Save link"}
+                      {busy ? t("common.saving") : t("clinician.appointments.saveLink")}
                     </button>
                     <button
                       type="button"
@@ -828,6 +850,7 @@ function AppointmentsPanel({
  * governs the whole booking flow lives somewhere nobody visits.
  */
 function SchedulePanel() {
+  const { t } = useTranslation();
   const schedule = useAsync(() => api.clinician.schedule(), []);
   const toast = useSession((s) => s.toast);
   const [editing, setEditing] = useState(false);
@@ -861,17 +884,17 @@ function SchedulePanel() {
         default_meeting_link: form.link.trim(),
         working_days: form.days,
       });
-      toast("Schedule updated. Patients see the new slots immediately.", "ok");
+      toast(t("clinician.schedule.saved"), "ok");
       setEditing(false);
       await schedule.reload();
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : "Could not save your schedule.", "crit");
+      toast(error instanceof ApiError ? error.message : t("clinician.schedule.saveFailed"), "crit");
     } finally {
       setBusy(false);
     }
   }
 
-  if (schedule.loading) return <Loading label="Loading your schedule" rows={3} />;
+  if (schedule.loading) return <Loading label={t("clinician.schedule.loading")} rows={3} />;
   if (schedule.error) return <ErrorState error={schedule.error} retry={schedule.reload} />;
   if (!profile) return null;
 
@@ -880,24 +903,24 @@ function SchedulePanel() {
 
   return (
     <Panel
-      title="Your consultation schedule"
+      title={t("clinician.schedule.title")}
       bracketed
       aside={
         <button type="button" className="btn btn--sm btn--ghost" onClick={editing ? () => setEditing(false) : startEditing}>
-          {editing ? "Cancel" : "Edit"}
+          {t(editing ? "common.cancel" : "clinician.schedule.edit")}
         </button>
       }
     >
       {editing ? (
         <div className="stack stack-3">
-          <Field label="Specialization">
+          <Field label={t("clinician.schedule.specialization")}>
             <input
               className="input"
               value={form.specialization}
               onChange={(e) => setForm({ ...form, specialization: e.target.value })}
             />
           </Field>
-          <Field label="Working days">
+          <Field label={t("clinician.schedule.workingDays")}>
             <div className="row row--tight">
               {[1, 2, 3, 4, 5, 6, 7].map((day) => {
                 const on = form.days.includes(day);
@@ -920,7 +943,7 @@ function SchedulePanel() {
               })}
             </div>
           </Field>
-          <Field label="Minutes per consultation">
+          <Field label={t("clinician.schedule.minutesPerConsultation")}>
             <input
               className="input"
               type="number"
@@ -932,30 +955,30 @@ function SchedulePanel() {
             />
           </Field>
           <Field
-            label="Default meeting link"
-            hint="Used for any video appointment with no link of its own."
+            label={t("clinician.schedule.defaultLink")}
+            hint={t("clinician.schedule.defaultLinkHint")}
           >
             <input
               className="input"
               type="url"
               value={form.link}
               onChange={(e) => setForm({ ...form, link: e.target.value })}
-              placeholder="https://meet.google.com/abc-defg-hij"
+              placeholder={t("clinician.appointments.linkPlaceholder")}
             />
           </Field>
           <button type="button" className="btn btn--primary" onClick={() => void save()} disabled={busy}>
-            {busy ? "Saving…" : "Save schedule"}
+            {busy ? t("common.saving") : t("clinician.schedule.saveSchedule")}
           </button>
         </div>
       ) : (
         <>
           <dl className="factlist">
             <div>
-              <dt>Specialization</dt>
+              <dt>{t("clinician.schedule.specialization")}</dt>
               <dd>{profile.specialization}</dd>
             </div>
             <div>
-              <dt>Working days</dt>
+              <dt>{t("clinician.schedule.workingDays")}</dt>
               <dd>{profile.working_days_label}</dd>
             </div>
             <div>
@@ -966,7 +989,7 @@ function SchedulePanel() {
               </dd>
             </div>
             <div>
-              <dt>Remaining today</dt>
+              <dt>{t("clinician.schedule.remainingToday")}</dt>
               <dd>
                 {profile.works_today ? profile.slots_remaining_today : "—"}
                 <span className="factlist__unit">
@@ -975,8 +998,10 @@ function SchedulePanel() {
               </dd>
             </div>
             <div>
-              <dt>Default meeting link</dt>
-              <dd>{profile.has_default_meeting_link ? "Set" : "Not set"}</dd>
+              <dt>{t("clinician.schedule.defaultLink")}</dt>
+              <dd>
+                {t(profile.has_default_meeting_link ? "clinician.schedule.set" : "clinician.schedule.notSet")}
+              </dd>
             </div>
           </dl>
 
@@ -995,7 +1020,13 @@ function SchedulePanel() {
                       <span
                         key={slot.start}
                         className={`slot slot--static${slot.available ? "" : " slot--taken"}`}
-                        title={slot.available ? "Free" : slot.reason === "booked" ? "Booked" : "Passed"}
+                        title={t(
+                          slot.available
+                            ? "clinician.schedule.slotFree"
+                            : slot.reason === "booked"
+                              ? "clinician.schedule.slotBooked"
+                              : "clinician.schedule.slotPassed"
+                        )}
                       >
                         {slot.label}
                       </span>
