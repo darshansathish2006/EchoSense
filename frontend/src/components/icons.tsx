@@ -155,12 +155,39 @@ export const IconBed = (p: IconProps) => (
 export const IconVolume = (p: IconProps) => (
   <Base {...p}><path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4v-5Z" /><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></Base>
 );
+/** Volume with the waves struck through — muted. */
+export const IconVolumeOff = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4v-5Z" />
+    <path d="M16 10l4 4M20 10l-4 4" />
+  </Base>
+);
+/** Two bars. Paired with IconPlay on the same control, so the widths match. */
+export const IconPause = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" />
+    <rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" />
+  </Base>
+);
+/** Circular arrow — replay from the start. */
+export const IconReplay = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M20 12a8 8 0 1 1-2.5-5.8" />
+    <path d="M20 4v4.5h-4.5" />
+  </Base>
+);
+export const IconVideo = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="3" y="6" width="12.5" height="12" rx="2" />
+    <path d="M15.5 10.5 21 7.5v9l-5.5-3v-3Z" />
+  </Base>
+);
 
 /** Map used by the nav so route icons stay in one place. */
 export const NAV_ICONS: Record<string, (p: IconProps) => ReactElement> = {
   "/": IconChart,
   "/assessment": IconClipboard,
-  "/therapy": IconWave,
+  "/rehabilitation": IconWave,
   "/support": IconChat,
   // Not IconUser: a clinician scoped to a patient sees Caseload and Doctor
   // consultation in the same rail, and two identical glyphs there is a misread

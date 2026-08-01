@@ -33,6 +33,8 @@ import {
   useAsync,
 } from "../components/ui";
 import { IconPlay, IconStop, IconVolume } from "../components/icons";
+import { RehabProgramme } from "../components/RehabProgramme";
+import { DailyMonitoring } from "../components/DailyMonitoring";
 import { ChartLegend, SpectrumBars, SpectrumChart } from "../components/charts";
 
 /**
@@ -57,9 +59,45 @@ const FAMILY_TONE: Record<string, "signal" | "data" | "ok" | "warn" | "info"> = 
 
 type Phase = "idle" | "pre" | "playing" | "post";
 
-export default function Therapy() {
+/**
+ * The Rehabilitation screen.
+ *
+ * Renamed from "Therapy" and restructured: the programme — today's activities,
+ * this week's goals, the four-week roadmap and progress — is the screen, and
+ * the sound player it used to consist entirely of is now one activity within
+ * it. The route is `/rehabilitation`; `/therapy` still resolves to it so no
+ * existing link or bookmark breaks.
+ */
+export default function Rehabilitation() {
   const { t } = useTranslation();
   const toast = useSession((s) => s.toast);
+  const playerRef = useRef<HTMLDivElement>(null);
+
+  // Fetched here rather than inside the programme component so that ticking an
+  // activity and finishing a listening session refresh the same object — the
+  // player writes a `TherapySession`, which the programme counts as that day's
+  // sound activity, and two independent copies of the progress would disagree
+  // the moment a patient did both.
+  const programme = useAsync(async () => {
+    try {
+      return await api.rehab.programme();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }, []);
+
+  // Monitoring is fetched alongside the programme rather than inside its own
+  // component so that logging an activity and logging a check-in both refresh
+  // the same picture — the two feed the same adherence and streak numbers.
+  const monitoring = useAsync(async () => {
+    try {
+      return await api.monitoring.get();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }, []);
 
   const prescription = useAsync(async () => {
     try {
@@ -208,6 +246,9 @@ export default function Therapy() {
         post_vas_loudness: postVas,
         params: { engine: block.engine },
       });
+      // The session counts toward today's sound activity, so the programme's
+      // streak and weekly percentage move the moment the session is filed.
+      programme.reload();
       const delta = preVas - postVas;
       toast(
         delta > 0.4
@@ -312,9 +353,18 @@ export default function Therapy() {
     <div className="stack stack-6">
       <header className="row row--between">
         <div className="stack stack-1">
-          <span className="label label--signal">{t("therapy.label")}</span>
-          <h1>{t("therapy.title")}</h1>
+          <span className="label label--signal" data-tour="rehabilitation">{t("rehab.label")}</span>
+          <h1>{t("rehab.title")}</h1>
           <p className="meta">
+            {programme.data && (
+              <>
+                {t("rehab.weekOf", {
+                  week: programme.data.progress.week,
+                  total: programme.data.progress.week_of,
+                })}
+                {" \u00b7 "}
+              </>
+            )}
             {t("therapy.subtitle", {
               revision: plan.revision,
               strategy: fmt.titleCase(String(level.strategy ?? "mixing point")),
@@ -335,6 +385,41 @@ export default function Therapy() {
           </button>
         </div>
       </header>
+
+      {/* -- the rehabilitation programme ----------------------------------- */}
+      {programme.data && (
+        <RehabProgramme
+          programme={programme.data}
+          onChanged={() => {
+            programme.reload();
+            monitoring.reload();
+          }}
+          onOpenPlayer={() => playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        />
+      )}
+
+      {/* -- daily monitoring ------------------------------------------------ */}
+      {/* Below the programme, not on its own screen: "what do I do today" and
+          "is it working" are the same question at two timescales, and splitting
+          them means the patient losing motivation never sees the evidence that
+          they are improving. */}
+      {monitoring.data && (
+        <>
+          <hr className="rule" />
+          <DailyMonitoring
+            monitoring={monitoring.data}
+            onChanged={() => {
+              monitoring.reload();
+              programme.reload();
+            }}
+          />
+        </>
+      )}
+
+      <div ref={playerRef} className="stack stack-2">
+        <span className="label label--signal">{t("rehab.player.title")}</span>
+        <p className="meta">{t("rehab.player.sub")}</p>
+      </div>
 
       {/* The adherence and assessment fetches are secondary — the programme is
           still fully usable without them, so they degrade to a note rather than

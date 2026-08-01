@@ -11,6 +11,7 @@
  */
 
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { fmt } from "./ui";
 
 /* ------------------------------------------------------------------------- */
@@ -1111,3 +1112,210 @@ export function SpectrumBars({
 /* `StatRow` was also removed here. It had no callers before this change either —
    `Readout` in components/ui.tsx does the same job and is what every screen
    actually reached for. */
+
+/* ------------------------------------------------------------------------- */
+/* Masking curve                                                              */
+/* ------------------------------------------------------------------------- */
+/**
+ * Minimum masking level against frequency.
+ *
+ * The clinically important reading is the *shape*, not any single point: a flat
+ * curve means broadband sound will cover the percept and a masker can be placed
+ * anywhere, while a sharp minimum means the band has to sit on the tinnitus to
+ * work. So the region below the curve is filled — that is the "masked" side, the
+ * levels at which the tinnitus is covered — and the region above it left open.
+ * Reading the fill as "everything down here works" is the intuition the chart is
+ * built to give.
+ *
+ * Frequency is on a log axis, matching the audiogram, so a masking curve and an
+ * audiogram can be read against one another without mentally rescaling.
+ * Untested frequencies break the line rather than being interpolated across.
+ */
+export function MaskingCurve({
+  curve,
+  referenceDb,
+  referenceHz,
+  height = 300,
+  maxSafeDb = 85,
+}: {
+  curve: { hz: number; threshold_db: number | null; masked: boolean | null; tested: boolean }[];
+  referenceDb?: number | null;
+  referenceHz?: number | null;
+  height?: number;
+  maxSafeDb?: number;
+}) {
+  const { t } = useTranslation();
+  const pad = { top: 24, right: 18, bottom: 40, left: 48 };
+  const width = 620;
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const fMin = Math.log2(200);
+  const fMax = Math.log2(10000);
+  const dbMax = 100;
+  const x = (hz: number) => pad.left + ((Math.log2(hz) - fMin) / (fMax - fMin)) * plotW;
+  const y = (db: number) => pad.top + ((dbMax - Math.max(0, Math.min(dbMax, db))) / dbMax) * plotH;
+
+  const measured = curve.filter(
+    (p): p is typeof p & { threshold_db: number } => p.threshold_db !== null && p.masked === true
+  );
+  const unmaskable = curve.filter((p) => p.tested && p.masked === false);
+
+  if (measured.length === 0) {
+    return <p className="meta">{t("masking.chart.noData")}</p>;
+  }
+
+  const line = measured.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.hz)},${y(p.threshold_db)}`).join(" ");
+  // The masked region is everything *below* the curve — lower level than the
+  // threshold does not cover the percept, so the fill runs down to the axis.
+  const area =
+    `M${x(measured[0].hz)},${y(0)} ` +
+    measured.map((p) => `L${x(p.hz)},${y(p.threshold_db)}`).join(" ") +
+    ` L${x(measured[measured.length - 1].hz)},${y(0)} Z`;
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ width: "100%", height: "auto" }}
+      role="img"
+      aria-label={t("masking.chart.label")}
+    >
+      {/* dB gridlines */}
+      {[0, 20, 40, 60, 80, 100].map((db) => (
+        <g key={db}>
+          <line
+            x1={pad.left}
+            x2={pad.left + plotW}
+            y1={y(db)}
+            y2={y(db)}
+            stroke="var(--line)"
+            strokeWidth={0.4}
+            opacity={0.55}
+          />
+          <text
+            x={pad.left - 6}
+            y={y(db) + 3}
+            textAnchor="end"
+            fill="var(--ink-4)"
+            fontSize="8"
+            fontFamily="var(--font-mono)"
+          >
+            {db}
+          </text>
+        </g>
+      ))}
+
+      {/* frequency ticks */}
+      {curve.map((p) => (
+        <g key={p.hz}>
+          <line
+            x1={x(p.hz)}
+            x2={x(p.hz)}
+            y1={pad.top}
+            y2={pad.top + plotH}
+            stroke="var(--line)"
+            strokeWidth={0.35}
+            opacity={0.45}
+          />
+          <text
+            x={x(p.hz)}
+            y={height - 22}
+            textAnchor="middle"
+            fill="var(--ink-4)"
+            fontSize="8"
+            fontFamily="var(--font-mono)"
+          >
+            {p.hz >= 1000 ? `${p.hz / 1000}k` : p.hz}
+          </text>
+        </g>
+      ))}
+
+      {/* The level above which a masker stops being a treatment and starts
+          being an exposure. Drawn so an out-of-range threshold is visibly out
+          of range rather than just a high number. */}
+      {maxSafeDb < dbMax && (
+        <g>
+          <rect
+            x={pad.left}
+            y={pad.top}
+            width={plotW}
+            height={Math.max(0, y(maxSafeDb) - pad.top)}
+            fill="var(--crit)"
+            opacity={0.07}
+          />
+          <line
+            x1={pad.left}
+            x2={pad.left + plotW}
+            y1={y(maxSafeDb)}
+            y2={y(maxSafeDb)}
+            stroke="var(--crit)"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+          />
+        </g>
+      )}
+
+      <path d={area} fill="var(--data)" opacity={0.16} />
+      <path d={line} fill="none" stroke="var(--data)" strokeWidth={2} strokeLinejoin="round" />
+
+      {measured.map((p) => (
+        <circle
+          key={p.hz}
+          cx={x(p.hz)}
+          cy={y(p.threshold_db)}
+          r={p.hz === referenceHz ? 4.5 : 3}
+          fill={p.hz === referenceHz ? "var(--signal)" : "var(--data)"}
+          stroke={p.hz === referenceHz ? "var(--on-signal)" : "none"}
+          strokeWidth={p.hz === referenceHz ? 1.2 : 0}
+        />
+      ))}
+
+      {/* Frequencies that would not mask at any deliverable level. Marked with
+          a cross at the ceiling rather than omitted — "we tried and it did not
+          work" is the finding that contraindicates masking therapy. */}
+      {unmaskable.map((p) => (
+        <g key={`x-${p.hz}`} stroke="var(--crit)" strokeWidth={1.6}>
+          <line x1={x(p.hz) - 4} x2={x(p.hz) + 4} y1={y(dbMax) + 6} y2={y(dbMax) + 14} />
+          <line x1={x(p.hz) + 4} x2={x(p.hz) - 4} y1={y(dbMax) + 6} y2={y(dbMax) + 14} />
+        </g>
+      ))}
+
+      {/* The reference level — the minimum of the curve. */}
+      {referenceDb !== null && referenceDb !== undefined && referenceHz ? (
+        <g>
+          <line
+            x1={pad.left}
+            x2={pad.left + plotW}
+            y1={y(referenceDb)}
+            y2={y(referenceDb)}
+            stroke="var(--signal)"
+            strokeWidth={1}
+            strokeDasharray="3 2"
+          />
+          <text
+            x={pad.left + 5}
+            y={y(referenceDb) - 5}
+            fill="var(--signal-ink)"
+            fontSize="9"
+            fontWeight="700"
+            fontFamily="var(--font-mono)"
+          >
+            {referenceDb.toFixed(0)} dB · {referenceHz >= 1000 ? `${referenceHz / 1000}k` : referenceHz} Hz
+          </text>
+        </g>
+      ) : null}
+
+      <text
+        x={pad.left + plotW / 2}
+        y={height - 6}
+        textAnchor="middle"
+        fill="var(--ink-3)"
+        fontSize="9"
+      >
+        {t("masking.chart.xAxis")}
+      </text>
+
+      <rect x={pad.left} y={pad.top} width={plotW} height={plotH} fill="none" stroke="var(--line-strong)" />
+    </svg>
+  );
+}

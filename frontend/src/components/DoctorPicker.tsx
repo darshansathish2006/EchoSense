@@ -37,15 +37,36 @@ export default function DoctorPicker({
   modalities,
   onBooked,
   onError,
+  onAssigned,
 }: {
   kinds: string[];
   modalities: string[];
   onBooked(): void;
   onError(message: string): void;
+  /** Fired once a doctor has been confirmed as this patient's clinician. */
+  onAssigned?(name: string): void;
 }) {
   const { t } = useTranslation();
   const directory = useAsync(() => api.consultation.doctors(), []);
   const [chosen, setChosen] = useState<DoctorCard | null>(null);
+  /** Clinician id currently being confirmed, so the row can show its own state. */
+  const [confirming, setConfirming] = useState<number | null>(null);
+
+  async function confirmDoctor(doctor: DoctorCard) {
+    setConfirming(doctor.clinician_id);
+    try {
+      await api.consultation.selectClinician(doctor.clinician_id);
+      // Reload rather than patching local state: the directory's
+      // `current_clinician_id` is what drives the "your clinician" chip, and
+      // the server is the only thing that knows the assignment actually stuck.
+      await directory.reload();
+      onAssigned?.(doctor.name);
+    } catch (error) {
+      onError(error instanceof ApiError ? error.message : t("consultation.confirmFailed"));
+    } finally {
+      setConfirming(null);
+    }
+  }
 
   if (directory.loading) return <Loading label={t("doctorPicker.finding")} rows={3} />;
   if (directory.error) return <ErrorState error={directory.error} retry={directory.reload} />;
@@ -161,17 +182,44 @@ export default function DoctorPicker({
               </div>
             )}
 
-            <button
-              type="button"
-              className="btn btn--primary btn--block"
-              onClick={() => setChosen(doctor)}
-              disabled={!doctor.next_available_date}
-            >
-              {doctor.next_available_date
-                ? t("doctorPicker.seeTimes", { name: doctor.name.split(" ").slice(-1)[0] })
-                : t("doctorPicker.noTimes")}
-              <IconArrowRight size={15} />
-            </button>
+            <div className="stack stack-2">
+              <button
+                type="button"
+                className="btn btn--primary btn--block"
+                onClick={() => setChosen(doctor)}
+                disabled={!doctor.next_available_date}
+              >
+                {doctor.next_available_date
+                  ? t("doctorPicker.seeTimes", { name: doctor.name.split(" ").slice(-1)[0] })
+                  : t("doctorPicker.noTimes")}
+                <IconArrowRight size={15} />
+              </button>
+
+              {/* Choosing a doctor and booking a time are two decisions, so
+                  they are two buttons. A patient who wants to settle who looks
+                  after them before opening a calendar can; a patient who wants
+                  to do both at once still can, because booking assigns the
+                  clinician as a side effect server-side. */}
+              {doctor.clinician_id !== currentId && (
+                <button
+                  type="button"
+                  className="btn btn--block"
+                  onClick={() => void confirmDoctor(doctor)}
+                  disabled={confirming !== null}
+                >
+                  {confirming === doctor.clinician_id ? (
+                    t("consultation.confirming")
+                  ) : (
+                    <>
+                      <IconCheck size={15} />
+                      {t("consultation.confirmDoctor", {
+                        name: doctor.name.split(" ").slice(-1)[0],
+                      })}
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </article>
         ))}
       </div>

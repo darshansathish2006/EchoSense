@@ -119,7 +119,8 @@
     "consultation": "Doctor consultation",
     "results": "Results",
     "guide": "Guide",
-    "caseload": "Caseload"
+    "caseload": "Caseload",
+    "rehabilitation": "Rehabilitation"
   },
   "theme": {
     "switchTo": "Switch to {{mode}} mode",
@@ -342,7 +343,9 @@
       "intake": "About you",
       "hearing": "Hearing check",
       "questionnaires": "How it affects you",
-      "results": "Your results"
+      "results": "Your results",
+      "questionnaire": "About your tinnitus",
+      "screeners": "Sleep, mood and stress"
     },
     "whatHappens": {
       "title": "What happens",
@@ -413,7 +416,8 @@
       "stepTest": "2 · Hearing test",
       "savedTitle": "You have done this before",
       "savedBody": "We saved your headphone setup from last time{{model}}. If you are using the same headphones at the same volume, you can skip straight to the test.",
-      "useSaved": "Use my saved setup"
+      "useSaved": "Use my saved setup",
+      "stepMeasure": "3 · Tinnitus measurement"
     },
     "optional": {
       "title": "One optional extra — 5 minutes",
@@ -850,7 +854,15 @@
       "item1": "Your current medications, including anything bought over the counter.",
       "item2": "The headphones you use for therapy — fit changes the levels.",
       "item3": "A recent assessment. If yours is older than three months, <0>run a new one</0> first so the conversation is about current numbers."
-    }
+    },
+    "chooseTitle": "Choose your doctor",
+    "chooseBody": "You have not chosen a doctor yet. Browse the clinicians below — their specialisation, experience, working pattern and next free appointment are all shown — and confirm the one you would like to see.",
+    "confirmDoctor": "Choose {{name}}",
+    "confirming": "Confirming…",
+    "confirmed": "{{name}} is now your clinician.",
+    "confirmFailed": "Could not confirm that doctor.",
+    "changeDoctor": "Change doctor",
+    "browseDoctors": "Browse doctors"
   },
   "doctorPicker": {
     "finding": "Finding available doctors",
@@ -1521,7 +1533,9 @@
       "linkPlaceholder": "https://meet.google.com/abc-defg-hij",
       "saveLink": "Save link",
       "linkSaved": "Meeting link saved.",
-      "updateFailed": "Could not update the appointment."
+      "updateFailed": "Could not update the appointment.",
+      "customLink": "Custom meeting link",
+      "standingRoom": "Every consultation uses the shared meeting room. Set a custom link only if this appointment needs its own."
     },
     "schedule": {
       "loading": "Loading your schedule",
@@ -1693,5 +1707,346 @@
         "intro": ""
       }
     }
+  },
+  "rehab": {
+    "label": "Rehabilitation",
+    "title": "Your recovery programme",
+    "loading": "Loading your programme",
+    "weekOf": "Week {{week}} of {{total}}",
+    "dayOf": "Day {{day}}",
+    "band": {
+      "slight": "Slight",
+      "mild": "Mild",
+      "moderate": "Moderate",
+      "severe": "Severe",
+      "unknown": "Not yet graded"
+    },
+    "dashboard": {
+      "today": "Today",
+      "todaySub": "{{done}} of {{total}} done",
+      "allDone": "Everything done for today. That is the whole ask.",
+      "streak": "Streak",
+      "streakDays_one": "{{count}} day",
+      "streakDays_other": "{{count}} days",
+      "streakNote": "consecutive days with activity",
+      "thisWeek": "This week",
+      "weekNote": "of this week's activities",
+      "overall": "Programme",
+      "overallNote": "of four weeks",
+      "nextMilestone": "Next milestone",
+      "milestoneWeek": "Week {{week}}",
+      "milestoneAdds": "adds {{activity}}",
+      "milestoneNone": "Final week — review with your clinician",
+      "complete": "Programme complete",
+      "completeNote": "You have finished the four-week programme. Your clinician reviews it at your next consultation, and the daily activities continue."
+    },
+    "activity": {
+      "sound_therapy": "Sound therapy session",
+      "sound_therapyWhat": "Listen to your prescribed sound at a level where your tinnitus is still just audible.",
+      "breathing": "Breathing exercise",
+      "breathingWhat": "Slow breathing, five minutes. Out for longer than in.",
+      "symptom_check": "Track your symptoms",
+      "symptom_checkWhat": "One tap on the overview — how the day went.",
+      "relaxation": "Relaxation exercise",
+      "relaxationWhat": "Progressive muscle relaxation, working from your feet upward.",
+      "mindfulness": "Mindfulness session",
+      "mindfulnessWhat": "Ten minutes of attention training. The aim is not to block the sound out.",
+      "sleep_routine": "Wind-down routine",
+      "sleep_routineWhat": "The same fifteen minutes before bed each night — no screens, low light.",
+      "sound_enrichment": "Bedtime sound enrichment",
+      "sound_enrichmentWhat": "Low-level background sound overnight, so the room is never silent.",
+      "listening_practice": "Listening practice",
+      "listening_practiceWhat": "Focused listening in background noise, to retrain speech-in-noise attention.",
+      "hearing_protection": "Hearing protection check",
+      "hearing_protectionWhat": "Plan your day's loud exposure. Protect, but do not over-protect."
+    },
+    "reason": {
+      "prescription": "From your therapy prescription",
+      "anxiety": "Your anxiety screening indicated this",
+      "stress": "Your stress score indicated this",
+      "sleep": "Tinnitus is disrupting your sleep",
+      "mood": "Your mood screening indicated this",
+      "hearing": "Based on your hearing assessment",
+      "hyperacusis": "You reported reduced sound tolerance"
+    },
+    "slot": {
+      "morning": "Morning",
+      "daytime": "During the day",
+      "evening": "Evening",
+      "sleep_onset": "At bedtime",
+      "as_needed": "When you need it"
+    },
+    "goal": {
+      "title": "This week's goals",
+      "breathing_daily": "Breathing exercise on {{target}} days",
+      "sound_sessions": "{{target}} sound therapy sessions",
+      "track_symptoms": "Track symptoms on {{target}} days",
+      "review_progress": "Review your progress with your clinician",
+      "introduce_relaxation": "Start relaxation exercises ({{target}} times)",
+      "introduce_mindfulness": "Start mindfulness ({{target}} times)",
+      "introduce_sleep_routine": "Start a wind-down routine ({{target}} nights)",
+      "introduce_sound_enrichment": "Use bedtime sound enrichment ({{target}} nights)",
+      "introduce_listening_practice": "Start listening practice ({{target}} times)",
+      "introduce_hearing_protection": "Plan your loud exposure ({{target}} times)"
+    },
+    "roadmap": {
+      "title": "Your four-week roadmap",
+      "week": "Week {{week}}",
+      "soundTarget": "{{minutes}} min of sound a day",
+      "introduces": "Introduces {{activity}}",
+      "establishes": "Establish the daily routine",
+      "current": "You are here",
+      "done": "Done",
+      "upcoming": "Upcoming"
+    },
+    "recommendations": {
+      "title": "Why your programme looks like this",
+      "intro": "Every activity below was added because of something your assessment found. Nothing here is generic.",
+      "none": "Your programme is the core routine — your screening questionnaires did not indicate anything further."
+    },
+    "markDone": "Mark done",
+    "undo": "Undo",
+    "doneToday": "Done today",
+    "openPlayer": "Open the sound player",
+    "logFailed": "Could not save that. Please try again.",
+    "noProgrammeTitle": "No programme yet",
+    "noProgrammeBody": "Your rehabilitation programme is built from your assessment. Complete one and it appears here.",
+    "startAssessment": "Start an assessment",
+    "player": {
+      "title": "Sound therapy player",
+      "sub": "Your prescribed sounds, generated live in your browser."
+    }
+  },
+  "walkthrough": {
+    "title": "Getting started",
+    "skip": "Skip tour",
+    "finish": "Finish",
+    "restart": "Replay the walkthrough",
+    "steps": {
+      "overview": {
+        "title": "Your dashboard",
+        "body": "Where you land every day. Your next appointment, a one-tap check-in, and shortcuts to everything else. It stays deliberately short — the detail lives one click away."
+      },
+      "assessment": {
+        "title": "Hearing assessment",
+        "body": "Start here. Three steps and about ten minutes: a few questions about you, a hearing test through your headphones, then short questionnaires. Everything else in the app is built from it."
+      },
+      "results": {
+        "title": "Your results",
+        "body": "What the assessment found, in plain language first and full clinical detail underneath. Your hearing grade, how much the tinnitus is affecting you, and what that means."
+      },
+      "rehabilitation": {
+        "title": "Rehabilitation",
+        "body": "Your four-week recovery programme: what to do today, this week's goals, and your progress. Sound therapy is part of it, alongside breathing, relaxation and sleep work chosen from your own results."
+      },
+      "consultation": {
+        "title": "Consultation",
+        "body": "Choose your doctor, book an appointment and join the video call. The Google Meet link appears here ten minutes before your consultation starts."
+      },
+      "reports": {
+        "title": "Reports",
+        "body": "The full clinical report, ready to print or share with another clinician. Every number carries the method behind it and what it cannot tell you."
+      }
+    }
+  },
+  "meet": {
+    "scheduled": "Consultation booked",
+    "linkAppearsBefore": "Your Google Meet link appears here ten minutes before the consultation starts.",
+    "startingSoon": "Starting soon",
+    "inProgress": "Consultation in progress",
+    "beginsIn": "Your consultation begins in {{minutes}} minutes.",
+    "happeningNow": "Your consultation is happening now.",
+    "join": "Join Google Meet",
+    "opensInNewTab": "Opens in a new tab. Headphones are worth using — your clinician may play sounds.",
+    "awaitingLink": "Waiting for your clinician's link",
+    "awaitingLinkNote": "Your clinician has not issued a meeting link yet. It appears here as soon as they do.",
+    "completed": "Consultation completed",
+    "notHeld": "Consultation did not take place",
+    "summary": "Consultation summary",
+    "followUpNote": "Any follow-up recommendations from this consultation appear below, and your clinician's notes are on your record.",
+    "notHeldNote": "This appointment was cancelled or missed. You can book another at any time."
+  },
+  "video": {
+    "label": "EchoSense introduction video",
+    "introTitle": "Welcome to EchoSense AI",
+    "introLead": "A short overview before we show you around.",
+    "play": "Play",
+    "pause": "Pause",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "replay": "Replay from the start",
+    "progress": "Video progress",
+    "skip": "Skip video",
+    "continue": "Continue to walkthrough",
+    "skipNote": "You can watch this again any time from the Guide.",
+    "finishedNote": "That is the overview — next we will show you around the app itself.",
+    "unavailable": "The introduction video could not be loaded. Everything it covers is written out below.",
+    "gettingStarted": "Getting started",
+    "welcomeTitle": "Welcome to EchoSense AI",
+    "welcomeLead": "A short video overview of the platform: what each screen is for, the order to work through them in, and how to find your way around. Everything it covers is also written out in full below.",
+    "startTour": "Start guided tour",
+    "watchAgain": "Watch again",
+    "goToDashboard": "Go to dashboard"
+  },
+  "meetNotice": {
+    "title": "Your consultation with {{name}} begins in {{minutes}} minutes.",
+    "live": "Your consultation with {{name}} is starting now.",
+    "join": "Join meeting",
+    "openConsultation": "Open consultation",
+    "dismiss": "Dismiss"
+  },
+  "hearing": {
+    "playing": "playing",
+    "module": {
+      "pitch": "Pitch match",
+      "loudness": "Loudness match",
+      "masking": "Masking threshold"
+    },
+    "pitch": {
+      "title": "Which pitch is closest to your tinnitus?",
+      "instructions": "A tone will play. Move the slider until it sounds as close as possible to the pitch of your own tinnitus — high or low, not loud or quiet. Use the − and + buttons for small adjustments. Nothing will match exactly; the nearest is what we want.",
+      "current": "Selected pitch",
+      "alsoHz": "{{hz}} Hz",
+      "slider": "Tinnitus pitch",
+      "play": "Play this tone",
+      "stop": "Stop the tone",
+      "tip": "Most people find it easier to sweep the slider from one end to the other first, get a rough idea, then fine-tune with the buttons. Your tinnitus does not stop while the tone plays — you are comparing the two.",
+      "continue": "Continue to loudness",
+      "whyTitle": "Why we ask",
+      "whyBody": "The frequency of your tinnitus is what your sound therapy is built around. It decides where a notch is cut and which band a masker sits in — so a good match here makes everything downstream more accurate."
+    },
+    "loudness": {
+      "title": "How loud is your tinnitus?",
+      "instructions": "The tone is now at your matched pitch of {{hz}} Hz. Adjust the level until it is exactly as loud as your tinnitus — not louder, not quieter. Most people are surprised by how low the answer is.",
+      "current": "Perceived loudness",
+      "slider": "Tinnitus loudness",
+      "quiet": "quieter",
+      "loud": "louder",
+      "play": "Play at this level",
+      "stop": "Stop",
+      "tip": "If the tone disappears into your tinnitus, that is the right region — nudge down until you can just tell them apart, then back up one step.",
+      "continue": "Continue to masking test",
+      "whyTitle": "Why we ask",
+      "whyBody": "Tinnitus is usually only a few decibels above threshold even when it feels overwhelming. That gap between the measured level and how intrusive it feels is why treatment targets the distress rather than the volume."
+    },
+    "masking": {
+      "title": "Masking threshold test",
+      "instructions": "This is the most important measurement. For each frequency, a band of noise plays. Raise the level until your tinnitus is just covered — the moment you can no longer hear it — then press \"I can no longer hear it\". If it never disappears, say so; that is a real finding, not a failure.",
+      "testing": "Testing",
+      "stepOf": "frequency {{current}} of {{total}}",
+      "level": "Masking level",
+      "slider": "Masking level",
+      "play": "Play the masking sound",
+      "stop": "Stop",
+      "question": "Can you still hear your tinnitus over this sound?",
+      "stillAudible": "Yes — still audible",
+      "notAudible": "No — I can no longer hear it",
+      "cannotMask": "It never disappears",
+      "retest": "Test this one again",
+      "howTitle": "How this works",
+      "howBody": "Start quiet and raise the level a step at a time. The point at which your tinnitus disappears is the masking threshold for that frequency. Doing this across eight frequencies shows where your tinnitus is easiest to cover — which is what your therapy sound is built from.",
+      "progress": "Frequencies tested",
+      "finish": "Finish hearing measurement",
+      "finishPartial": "Finish with what I have done"
+    }
+  },
+  "masking": {
+    "chart": {
+      "title": "Your masking curve",
+      "label": "Masking threshold against frequency",
+      "xAxis": "Frequency (Hz)",
+      "noData": "No masking thresholds recorded yet.",
+      "legend": "The shaded region is where your tinnitus is covered. The lowest point on the line is the frequency where the least sound is needed — that is your reference level.",
+      "audible": "Tinnitus audible",
+      "masked": "Tinnitus masked",
+      "unsafe": "Above safe listening level"
+    },
+    "reference": {
+      "title": "Reference level",
+      "level": "Reference level",
+      "frequency": "Matching frequency",
+      "notMeasured": "Not measured",
+      "explain": "This is the quietest sound, at the frequency where it works best, that covers your tinnitus completely. It is the level your therapy sound is set from — and it is usually much lower than people expect.",
+      "selectivity": "Masking pattern",
+      "selective": "Frequency-specific",
+      "selectiveNote": "Your tinnitus is covered much more easily at some frequencies than others, so your therapy sound is placed precisely rather than being broadband.",
+      "broad": "Broadly maskable",
+      "broadNote": "Almost any sound at the right level covers your tinnitus, so your therapy can use comfortable broadband sound rather than a narrow band.",
+      "insufficient": "Not enough frequencies tested",
+      "insufficientNote": "Test at least three frequencies to see the shape of your masking curve.",
+      "not_measured": "Not measured",
+      "not_measuredNote": "The masking test was not completed.",
+      "interpretation": {
+        "easily_masked": "Your tinnitus is covered by a very quiet sound. That is a strong sign that sound therapy will help you.",
+        "moderately_masked": "Your tinnitus is covered at a moderate level. Sound therapy is a good fit, at a comfortable listening volume.",
+        "hard_to_mask": "Your tinnitus needs a relatively loud sound to cover it. Your programme leans on habituation and relaxation rather than raising the volume.",
+        "above_safe": "Covering your tinnitus would need a sound louder than is safe to listen to. Your programme deliberately does not try — it uses low-level enrichment and habituation instead.",
+        "unmaskable": "Your tinnitus did not disappear at any level tested. That is a meaningful finding: masking is not the right approach for you, and your programme uses habituation and relaxation instead."
+      }
+    }
+  },
+  "monitoring": {
+    "label": "Daily monitoring",
+    "title": "How you have been",
+    "sharedWith": "Shared with {{name}}",
+    "recovery": "Recovery progress",
+    "recoveryNote": "symptoms and adherence combined",
+    "checkInStreak": "Check-in streak",
+    "daysLogged": "{{count}} days logged",
+    "adherence": "Therapy adherence",
+    "activeDays": "{{active}} of {{total}} days",
+    "dayOf": "Day",
+    "ofWeeks": "of a {{weeks}}-week programme",
+    "todayTitle": "Today's check-in",
+    "todayLead": "Five quick sliders. It takes about twenty seconds and it is what makes the trends below mean anything.",
+    "alreadyLogged": "You have already logged today. Adjusting the sliders and saving again replaces it.",
+    "loggedToday": "Logged today",
+    "save": "Save today's check-in",
+    "update": "Update today's check-in",
+    "saved": "Check-in saved.",
+    "saveFailed": "Could not save your check-in.",
+    "metric": {
+      "tinnitus_loudness": "Tinnitus loudness",
+      "tinnitus_annoyance": "How much it bothered you",
+      "sleep_quality": "Sleep quality",
+      "stress_level": "Stress",
+      "mood": "Mood"
+    },
+    "anchor": {
+      "tinnitus_loudnessLow": "silent",
+      "tinnitus_loudnessHigh": "very loud",
+      "tinnitus_annoyanceLow": "not at all",
+      "tinnitus_annoyanceHigh": "unbearable",
+      "sleep_qualityLow": "very poor",
+      "sleep_qualityHigh": "very good",
+      "stress_levelLow": "calm",
+      "stress_levelHigh": "very stressed",
+      "moodLow": "very low",
+      "moodHigh": "very good"
+    },
+    "trendsTitle": "Your trends",
+    "trendsLead": "Each line compares you against your own starting point, not against anybody else. A change of less than half a point is treated as steady.",
+    "trend": {
+      "improving": "Improving",
+      "worsening": "Worsening",
+      "steady": "Steady"
+    },
+    "baseline": "At the start",
+    "now": "Now",
+    "noRatings": "Not enough ratings yet.",
+    "fromRatings": "from {{count}} ratings",
+    "calendarTitle": "The last four weeks",
+    "activityDays": "Rehabilitation activity",
+    "checkInDays": "Daily check-ins",
+    "calendarNote": "Each square is a day. Filled means you did something that day — a therapy session, an activity, or a check-in.",
+    "consultationsTitle": "Consultation history",
+    "noConsultations": "No consultations on record yet.",
+    "privacyPrivate": "This is private to you. It becomes visible to a clinician only if you choose one.",
+    "privacyShared": "{{name}} can see this between your appointments, so they can review your progress without waiting for a consultation.",
+    "lowAdherence": "Adherence is below 40% for this window — worth raising at the next consultation.",
+    "loading": "Loading your monitoring data",
+    "clinicianTitle": "Daily monitoring",
+    "clinicianEmpty": "This patient has not recorded any daily check-ins yet.",
+    "openMonitoring": "View daily monitoring"
   }
 }

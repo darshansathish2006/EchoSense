@@ -1165,6 +1165,363 @@ code, kbd, .mono {
 }
 
 /* ==========================================================================
+   Daily monitoring — 28-day calendar strip
+   --------------------------------------------------------------------------
+   Four weeks of squares. Small on purpose: the pattern is the information, not
+   any individual day, and a grid you can take in at a glance is what makes a
+   gap in engagement obvious.
+   ========================================================================== */
+.calstrip {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 3px;
+}
+@media (min-width: 480px) {
+  .calstrip { grid-template-columns: repeat(28, 1fr); }
+}
+
+.calstrip__day {
+  aspect-ratio: 1;
+  min-height: 10px;
+  border-radius: 2px;
+  background: var(--paper-sunken);
+  border: 1px solid var(--line-faint);
+}
+.calstrip__day--on {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+/* ==========================================================================
+   Hearing measurement — stepped slider and the masking frequency grid
+   --------------------------------------------------------------------------
+   The +/− buttons flank the slider rather than sitting under it, so the whole
+   control is one horizontal instrument. 38px targets: this is used by people
+   with a tremor, and a 24px stepper is not operable for them.
+   ========================================================================== */
+.steppedslider {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.steppedslider .fader { flex: 1; min-width: 0; }
+.steppedslider__step {
+  flex: none;
+  min-width: 38px;
+  min-height: 38px;
+  font-size: var(--fs-body);
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* -- masking frequency grid ---------------------------------------------- */
+.maskgrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+}
+@media (min-width: 680px) {
+  .maskgrid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+
+.maskgrid__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s2) var(--s1);
+  background: var(--paper-raised);
+  border: var(--hairline) solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.maskgrid__cell:hover { border-color: var(--line-strong); }
+.maskgrid__cell[data-state="active"] {
+  border-color: var(--signal);
+  border-width: 2px;
+  background: var(--paper-sunken);
+}
+.maskgrid__cell[data-state="done"] { border-color: var(--ok); }
+
+.maskgrid__hz {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+}
+.maskgrid__db {
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 800;
+  color: var(--ink);
+}
+.maskgrid__cell[data-state="todo"] .maskgrid__db { color: var(--ink-4); }
+
+/* ==========================================================================
+   Onboarding video
+   --------------------------------------------------------------------------
+   The frame holds a 16:9 box whatever the container width, so the control bar
+   never jumps as metadata loads and the modal does not resize under the user
+   mid-sentence.
+   ========================================================================== */
+.videoplayer { display: block; width: 100%; }
+
+.videoplayer__frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0b0b0d;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.videoplayer__el {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* `contain`, not `cover`: this is a screen recording of the product, and
+     cropping it to fill the box cuts the navigation off the edges. */
+  object-fit: contain;
+  background: #0b0b0d;
+}
+
+.videoplayer__fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s5);
+  text-align: center;
+}
+
+.videoplayer__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+/* Wider than a standard modal: a 16:9 screen recording of an application is
+   unreadable at 660px, and the point of the video is that a new user can see
+   which screen is being described. */
+.videomodal { max-width: 880px; }
+
+/* ==========================================================================
+   Ten-minute consultation notice
+   --------------------------------------------------------------------------
+   Bottom-right, above the toast stack. Deliberately *not* a toast: toasts
+   auto-dismiss, and an appointment starting in ten minutes must stay on screen
+   until the patient acts on it.
+   ========================================================================== */
+.meetnotice {
+  position: fixed;
+  bottom: var(--s5);
+  right: var(--s5);
+  z-index: 210;
+  width: min(360px, calc(100vw - 2 * var(--s5)));
+  padding: var(--s4);
+  background: var(--paper-raised);
+  border: 2px solid var(--signal);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.meetnotice__title {
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  min-width: 0;
+}
+
+/* On a phone it spans the width — a 360px card pinned to one corner leaves the
+   Join button under the thumb rest on the wrong side. */
+@media (max-width: 560px) {
+  .meetnotice {
+    left: var(--s3);
+    right: var(--s3);
+    bottom: var(--s3);
+    width: auto;
+  }
+}
+
+@media print { .meetnotice { display: none; } }
+
+.videoplayer__track {
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  background: var(--paper-sunken);
+  border: var(--hairline) solid var(--line-faint);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.videoplayer__fill {
+  display: block;
+  height: 100%;
+  background: var(--signal);
+  transition: width 0.2s linear;
+}
+
+.videoplayer__time {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a phone the timecode is the first thing worth losing — the progress bar
+   already answers "how much is left" and the three buttons must stay tappable. */
+@media (max-width: 520px) {
+  .videoplayer__time { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .videoplayer__fill { transition: none; }
+}
+
+/* ==========================================================================
+   First-run walkthrough — spotlight overlay
+   --------------------------------------------------------------------------
+   Four dimming panels around the highlighted element rather than one panel
+   with a cut-out, so the element itself stays clickable. See the component for
+   why that matters.
+   ========================================================================== */
+.walk { position: fixed; inset: 0; z-index: 300; }
+
+.walk__mask {
+  position: fixed;
+  background: rgba(10, 10, 12, 0.62);
+  /* The dimming is decoration; clicks belong to whatever is underneath. */
+  pointer-events: none;
+}
+
+.walk__ring {
+  position: fixed;
+  border: 2px solid var(--signal);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 3px rgba(240, 74, 30, 0.28);
+  pointer-events: none;
+  transition: top 0.18s ease, left 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+.walk__card {
+  position: fixed;
+  width: min(380px, calc(100vw - 32px));
+  padding: var(--s5);
+  background: var(--paper-raised);
+  border: var(--hairline) solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  transition: top 0.18s ease, left 0.18s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .walk__ring,
+  .walk__card { transition: none; }
+}
+
+/* ==========================================================================
+   Rehabilitation programme — daily checklist and four-week roadmap
+   --------------------------------------------------------------------------
+   The checkbox is a real 26px target rather than a native input: this is the
+   control a patient taps every morning on a phone, and the platform checkbox
+   is both too small to hit reliably and impossible to theme consistently
+   across the two colour schemes.
+   ========================================================================== */
+.rehabitem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: var(--hairline) solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.rehabitem--done {
+  background: var(--paper-sunken);
+  border-color: var(--ok);
+}
+/* Struck through *and* dimmed: on a monochrome print, and for anyone who does
+   not perceive the green, the line is what carries "done". */
+.rehabitem--done .rehabitem__title {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.rehabitem__tick {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--on-ok);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.rehabitem__tick:hover:not(:disabled) { border-color: var(--signal); }
+.rehabitem__tick:disabled { opacity: 0.5; cursor: progress; }
+.rehabitem--done .rehabitem__tick { background: var(--ok); border-color: var(--ok); }
+
+.rehabitem__body { min-width: 0; flex: 1; }
+.rehabitem__title {
+  display: block;
+  font-size: var(--fs-small);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* -- roadmap ------------------------------------------------------------- */
+.roadmap {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s4);
+}
+@media (min-width: 720px) {
+  .roadmap { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.roadmap__step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding-top: var(--s4);
+  /* The rule across the top is the timeline. On a phone the grid collapses to
+     one column and the rule reads as a divider instead, which is still right. */
+  border-top: 3px solid var(--line-faint);
+}
+.roadmap__step--done { border-top-color: var(--ok); }
+.roadmap__step--current { border-top-color: var(--signal); }
+
+.roadmap__marker {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line-strong);
+  background: var(--paper-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  color: var(--ink-2);
+}
+.roadmap__step--done .roadmap__marker { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
+.roadmap__step--current .roadmap__marker { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+
+/* ==========================================================================
    Language selector
    --------------------------------------------------------------------------
    Drawn by the page rather than the operating system, so Tamil and Devanagari

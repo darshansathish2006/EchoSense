@@ -28,6 +28,7 @@ import { api, ApiError, type Assessment } from "../api/client";
 import { useSession } from "../state/session";
 import { Chip, ErrorState, Loading, Panel, fmt, useAsync } from "../components/ui";
 import { AppointmentStrip } from "../components/Appointment";
+import { MeetPanel, useConsultationPolling } from "../components/MeetPanel";
 import {
   IconArrowRight,
   IconChat,
@@ -209,6 +210,16 @@ export default function PatientHome() {
   }, []);
   const consultation = useAsync(() => api.consultation.get(), []);
 
+  // The dashboard is where a patient is most likely to be sitting ten minutes
+  // before a consultation, so it refreshes itself into the join window rather
+  // than waiting for them to reload.
+  //
+  // Declared here, above the loading and error returns below, because it is a
+  // hook: reading `nextAppointment` first and calling it further down meant it
+  // was skipped on the loading render and called on the loaded one, which is
+  // exactly the "rendered more hooks than during the previous render" crash.
+  useConsultationPolling(consultation.data?.upcoming?.[0] ?? null, consultation.reload);
+
   // The check-in is keyed per patient so a clinician stepping through several
   // records does not see the previous patient's answer.
   const patientKey = String(actingPatientId ?? session?.patient_id ?? session?.user_id ?? "self");
@@ -305,7 +316,7 @@ export default function PatientHome() {
   return (
     <div className="stack stack-5">
       {/* -- page head ------------------------------------------------------ */}
-      <header className="pagehead">
+      <header className="pagehead" data-tour="overview">
         <div className="pagehead__title">
           <span className="label label--signal">{t("home.overview")}</span>
           <h1 style={{ fontSize: "clamp(2rem, 5vw, 3.25rem)" }}>
@@ -328,11 +339,17 @@ export default function PatientHome() {
           is the only thing on this screen that is time-critical. It disappears
           entirely when there is nothing booked rather than leaving an empty
           card. */}
+      {/* The strip is the always-on line: when, and with whom. The Meet panel
+          appears beneath it only once the consultation is inside its ten-minute
+          window, and carries the countdown and the join button. */}
       {nextAppointment && <AppointmentStrip appointment={nextAppointment} />}
+      {nextAppointment && nextAppointment.phase !== "upcoming" && (
+        <MeetPanel appointment={nextAppointment} compact />
+      )}
 
       {/* -- quick access, pinned to the top -------------------------------- */}
       <nav className="grid grid-3" aria-label={t("shell.quickAccess")}>
-        <Link className="action" to="/therapy">
+        <Link className="action" to="/rehabilitation">
           <span className="iconbadge">
             <IconWave size={20} />
           </span>
@@ -424,7 +441,7 @@ export default function PatientHome() {
                       <IconChat size={14} />
                       {t("home.wellness.talkItThrough")}
                     </Link>
-                    <Link className="btn btn--sm" to="/therapy">
+                    <Link className="btn btn--sm" to="/rehabilitation">
                       <IconWave size={14} />
                       {t("home.wellness.startBlock")}
                     </Link>
@@ -519,7 +536,7 @@ export default function PatientHome() {
                 : t("home.next.withoutPlan")}
             </p>
             <div className="row row--tight">
-              <Link className="btn btn--sm btn--primary" to={prescription.data ? "/therapy" : "/assessment"}>
+              <Link className="btn btn--sm btn--primary" to={prescription.data ? "/rehabilitation" : "/assessment"}>
                 {t(prescription.data ? "home.next.openProgramme" : "home.next.startAssessment")}
                 <IconArrowRight size={14} />
               </Link>

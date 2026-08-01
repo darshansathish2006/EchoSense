@@ -27,6 +27,7 @@ import {
   useAsync,
 } from "../components/ui";
 import { Audiogram, ChartLegend, ShapWaterfall, TrendChart } from "../components/charts";
+import { DailyMonitoring } from "../components/DailyMonitoring";
 
 // Three.js only loads when a clinician actually opens a record.
 const EarModel = lazy(() => import("../components/EarModel"));
@@ -40,6 +41,21 @@ export default function PatientRecord() {
   const toast = useSession((s) => s.toast);
 
   const overview = useAsync(() => api.clinician.overview(patientId), [patientId]);
+  /**
+   * The patient's daily monitoring.
+   *
+   * Fetched separately and allowed to fail quietly: the endpoint refuses for a
+   * patient who is not on this clinician's caseload, and a record that is
+   * otherwise readable should not be replaced by an error because one optional
+   * panel was declined.
+   */
+  const monitoring = useAsync(async () => {
+    try {
+      return await api.clinician.monitoring(patientId);
+    } catch {
+      return null;
+    }
+  }, [patientId]);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteBody, setNoteBody] = useState("");
   const [noteCodes, setNoteCodes] = useState<any[]>([]);
@@ -182,6 +198,16 @@ export default function PatientRecord() {
               </div>
             ))}
           </div>
+        </Panel>
+      )}
+
+      {/* -- daily monitoring between consultations -------------------------- */}
+      {/* Only rendered when this patient has actually logged something. An
+          empty trend panel on every record trains a clinician to scroll past
+          the one that is not empty. */}
+      {monitoring.data && monitoring.data.check_in.total_days > 0 && (
+        <Panel title={t("monitoring.clinicianTitle")} bracketed>
+          <DailyMonitoring monitoring={monitoring.data} onChanged={monitoring.reload} readOnly />
         </Panel>
       )}
 
@@ -475,7 +501,7 @@ export default function PatientRecord() {
                     {t("record.approvePlan")}
                   </button>
                 )}
-                <button type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate("/therapy")}>
+                <button type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate("/rehabilitation")}>
                   {t("record.openPlayerAsPatient")}
                 </button>
               </div>
@@ -513,24 +539,13 @@ export default function PatientRecord() {
             </p>
           </Panel>
 
-          <Panel title={t("record.patientScreens")} headPlain tight>
-            <div className="stack stack-2">
-              <p className="meta">
-                Open the patient-facing app scoped to this record — useful for walking a patient through their own
-                plan on a call.
-              </p>
-              {[
-                ["/", t("record.screen.overview")],
-                ["/therapy", t("record.screen.therapy")],
-                ["/support", t("record.screen.support")],
-                ["/consultation", t("record.screen.consultation")],
-              ].map(([to, label]) => (
-                <button key={to} type="button" className="btn btn--sm btn--block btn--ghost" onClick={() => navigate(to)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </Panel>
+          {/* The "Patient screens" card was removed. It offered a clinician
+              buttons into Overview, Therapy, Support and the patient's own
+              booking screen while scoped to that patient — routes the router
+              already refuses for a clinician, and which would have meant
+              reading someone's private counselling history or fabricating data
+              on their behalf. The clinical record and Results are the two
+              surfaces a clinician needs, and both are already here. */}
         </div>
       </div>
 

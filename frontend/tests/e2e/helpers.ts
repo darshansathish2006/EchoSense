@@ -30,6 +30,11 @@ const IGNORED = [
   /React Router Future Flag/i,
   // Vite's HMR client during dev-server startup races.
   /\[vite\] connect/i,
+  // A brand-new account legitimately 404s on the endpoints that describe work
+  // it has not done yet — `therapy/current`, `assessments/latest`. The client
+  // catches those and renders an empty state; the browser still logs the failed
+  // fetch. Narrowed to the status line so a 404 on a *route* still fails.
+  /Failed to load resource: the server responded with a status of 404/i,
 ];
 
 export interface ConsoleGuard {

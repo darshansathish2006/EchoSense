@@ -45,7 +45,7 @@ interface Step {
 const PATIENT_STEPS: Step[] = [
   { icon: <IconClipboard size={20} />, key: "assessment", go: { to: "/assessment", labelKey: "tour.openIt" } },
   { icon: <IconHeadphones size={20} />, key: "headphones" },
-  { icon: <IconWave size={20} />, key: "therapy", go: { to: "/therapy", labelKey: "tour.seeIt" } },
+  { icon: <IconWave size={20} />, key: "therapy", go: { to: "/rehabilitation", labelKey: "tour.seeIt" } },
   { icon: <IconChat size={20} />, key: "chat", go: { to: "/support", labelKey: "tour.tryIt" } },
   { icon: <IconCalendar size={20} />, key: "clinician", go: { to: "/consultation", labelKey: "tour.openIt" } },
   { icon: <IconHelp size={20} />, key: "guide", go: { to: "/guide", labelKey: "tour.openGuide" } },

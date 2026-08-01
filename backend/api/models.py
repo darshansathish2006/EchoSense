@@ -204,6 +204,25 @@ class Assessment(models.Model):
     ldl_left = models.FloatField(null=True, blank=True)
     ldl_right = models.FloatField(null=True, blank=True)
 
+    # -- masking threshold profile ------------------------------------------ #
+    # The minimum level, per frequency, at which a masking band renders the
+    # tinnitus inaudible. Stored as {"250": 28.0, "500": 30.0, ...} — frequency
+    # in Hz as a string key, threshold in dB HL.
+    #
+    # A JSON map rather than eight columns because the tested set is a clinical
+    # decision, not a schema one: a service that adds 1.5 kHz, or drops 6 kHz
+    # for a patient who cannot hear it, should not need a migration. The set
+    # actually administered is recoverable from the keys, which is what
+    # distinguishes "not tested" from "tested and unmaskable".
+    masking_thresholds = models.JSONField(default=dict, blank=True)
+    # Frequencies the patient could not mask at any deliverable level. Kept
+    # separate from a null in the map above: "we tried and it would not mask"
+    # is a finding, and it is the finding that contraindicates masking therapy.
+    masking_unmasked_hz = models.JSONField(default=list, blank=True)
+    # The derived summary — see `services.masking.reference_level`.
+    reference_level_db = models.FloatField(null=True, blank=True)
+    reference_level_hz = models.FloatField(null=True, blank=True)
+
     # -- validated questionnaires ------------------------------------------- #
     thi_items = models.JSONField(default=dict, blank=True)
     thi_score = models.IntegerField(null=True, blank=True)
@@ -506,6 +525,87 @@ class ClinicalNote(models.Model):
     class Meta:
         db_table = "clinical_notes"
         ordering = ["-created_at"]
+
+
+class RehabActivityLog(models.Model):
+    """One rehabilitation activity, ticked off on one day.
+
+    Deliberately *not* folded into `TherapySession`. A therapy session is a
+    measured acoustic exposure — it carries a level, a duration, and before/after
+    loudness ratings, and the adaptation engine reads those to decide what to
+    prescribe next. A breathing exercise has none of that and must never be able
+    to influence an acoustic dose. Two tables, two meanings.
+
+    The unique constraint makes completion idempotent: tapping the same activity
+    twice on the same day is a double-tap, not two sessions, and a streak that
+    could be inflated by tapping is a streak nobody trusts.
+    """
+
+    patient = models.ForeignKey(
+        Patient, on_delete=models.CASCADE, related_name="rehab_activities", db_index=True
+    )
+    # Matches a key in `services.rehabilitation.ACTIVITY_LIBRARY`. Stored as a
+    # plain string rather than a FK so retiring an activity from the catalogue
+    # never deletes a patient's history of having done it.
+    activity_key = models.CharField(max_length=48)
+    on_date = models.DateField(db_index=True)
+    completed_at = models.DateTimeField(default=timezone.now)
+    minutes = models.IntegerField(default=0)
+    note = models.CharField(max_length=280, blank=True, default="")
+
+    class Meta:
+        db_table = "rehab_activity_log"
+        ordering = ["-on_date", "-completed_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["patient", "activity_key", "on_date"],
+                name="uniq_rehab_activity_per_day",
+            )
+        ]
+
+
+class DailyCheckIn(models.Model):
+    """One day's self-report during rehabilitation.
+
+    The counterpart to `RehabActivityLog`: that records what the patient *did*,
+    this records how they *were*. Both are needed to say anything useful about
+    progress — adherence without symptoms cannot show benefit, and symptoms
+    without adherence cannot attribute it.
+
+    Every field is nullable on purpose. A patient who opens this at the end of a
+    bad day and rates only their tinnitus has given something genuinely useful,
+    and a form that refuses partial submission gets abandoned by exactly the
+    people whose data matters most. One row per patient per day, so a correction
+    overwrites rather than double-counting.
+
+    **Visibility.** These rows are the patient's until they choose a clinician;
+    once assigned, the clinician who is treating them can read them. That is
+    enforced in the view layer against `Patient.clinician`, not here — the model
+    stores, the permission layer decides who reads.
+    """
+
+    patient = models.ForeignKey(
+        Patient, on_delete=models.CASCADE, related_name="check_ins", db_index=True
+    )
+    on_date = models.DateField(db_index=True)
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    # 0-10 visual analogue scales, the same anchors the assessment VAS uses so
+    # a daily rating is comparable with the assessment it started from.
+    tinnitus_loudness = models.FloatField(null=True, blank=True)
+    tinnitus_annoyance = models.FloatField(null=True, blank=True)
+    sleep_quality = models.FloatField(null=True, blank=True)
+    stress_level = models.FloatField(null=True, blank=True)
+    mood = models.FloatField(null=True, blank=True)
+
+    note = models.CharField(max_length=500, blank=True, default="")
+
+    class Meta:
+        db_table = "daily_check_ins"
+        ordering = ["-on_date"]
+        constraints = [
+            models.UniqueConstraint(fields=["patient", "on_date"], name="uniq_checkin_per_day")
+        ]
 
 
 class AuditLog(models.Model):

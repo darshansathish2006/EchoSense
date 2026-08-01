@@ -212,6 +212,7 @@ export default function Results() {
           <button
             type="button"
             className="reveal no-print"
+            data-tour="reports"
             aria-expanded={showDetail}
             aria-controls="full-clinical-report"
             onClick={() => setShowDetail((v) => !v)}
@@ -1262,7 +1263,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
     steps.push(
       <Trans
         i18nKey="results.steps.startProgramme"
-        components={[<strong key="0" />, <Link key="1" to="/therapy" />]}
+        components={[<strong key="0" />, <Link key="1" to="/rehabilitation" />]}
         values={{ minutes: plan.daily_minutes_target }}
       />
     );
@@ -1270,7 +1271,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
   steps.push(
     <Trans
       i18nKey="results.steps.rate"
-      components={[<strong key="0" />, <em key="1" />, <Link key="2" to="/therapy" />]}
+      components={[<strong key="0" />, <em key="1" />, <Link key="2" to="/rehabilitation" />]}
     />
   );
   if (plan?.review_after_days) {
@@ -1286,7 +1287,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
   return (
     <div className="stack stack-5">
       <div className="row row--between row--baseline">
-        <span className="label label--signal">{t("results.plain.label")}</span>
+        <span className="label label--signal" data-tour="results">{t("results.plain.label")}</span>
         <span className="meta">
           {t("results.plain.assessedOn", { date: fmt.date(report.meta?.assessment_date) })}
         </span>
@@ -1476,7 +1477,7 @@ function ClinicalSummary({ report, detail }: { report: any; detail: any }) {
         </ol>
         <hr className="rule rule--tight" />
         <div className="row row--tight no-print">
-          <Link className="btn btn--sm btn--primary" to="/therapy">
+          <Link className="btn btn--sm btn--primary" to="/rehabilitation">
             <IconTarget size={14} />
             My programme
           </Link>

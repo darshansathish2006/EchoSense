@@ -63,7 +63,9 @@ from .models import (
     DiaryEntry,
     MedicationReminder,
     Patient,
+    DailyCheckIn,
     Prediction,
+    RehabActivityLog,
     Role,
     TherapyPrescription,
     TherapySession,
@@ -94,6 +96,9 @@ from .serializers import (
     WhatIfSerializer,
 )
 from .services import analysis as svc
+from .services import masking
+from .services import monitoring_summary
+from .services import rehabilitation as rehab
 from .services import scheduling as sched
 from .services.monitoring import check_diary_alerts, diary_analytics, sync_alerts, trigger_correlation, triage_score
 
@@ -191,13 +196,18 @@ def register(request):
     )
 
     if user.role == Role.PATIENT:
-        # Assign to the clinician with the smallest caseload so a new signup is
-        # never orphaned without a reviewer.
-        clinicians = list(User.objects.filter(role=Role.CLINICIAN))
-        chosen = min(clinicians, key=lambda c: c.caseload.count(), default=None) if clinicians else None
+        # **Deliberately unassigned.** A new patient starts with no clinician.
+        #
+        # This used to round-robin the smallest caseload, which meant a patient
+        # was allocated a doctor before they had ever seen one, and every screen
+        # then asserted "your clinician is Dr X" about a relationship neither
+        # party had agreed to. The care relationship now forms from an explicit
+        # choice — `POST /api/consultation/select-clinician`, or the first
+        # booking — and until then the "Your clinician" surfaces stay hidden
+        # rather than showing a name the patient did not pick.
         Patient.objects.create(
             user=user,
-            clinician=chosen,
+            clinician=None,
             mrn=f"ESA-2026-{Patient.objects.count() + 1:05d}",
             date_of_birth=data.get("date_of_birth"),
             sex=data.get("sex") or "",
@@ -370,9 +380,31 @@ def apply_submission(assessment: Assessment, data: dict[str, Any]) -> None:
         "mml_db_sl", "ri_depth_pct", "ri_duration_s", "ldl_left", "ldl_right",
         "octave_confusion", "tinnitus_bandwidth", "pitch_match_ear",
         "pitch_match_trace", "ri_trace",
+        "masking_thresholds", "masking_unmasked_hz",
     ):
         if field in data:
             setattr(assessment, field, data[field])
+
+    # The reference level is *derived*, never accepted from the client. It is the
+    # number the therapy prescription is built around, and a value the browser
+    # could set is a value a stale client could set wrongly. Recomputed on every
+    # save so it can never drift from the thresholds it summarises.
+    if "masking_thresholds" in data or "masking_unmasked_hz" in data:
+        summary = masking.reference_level(
+            assessment.masking_thresholds, assessment.masking_unmasked_hz
+        )
+        assessment.reference_level_db = summary["reference_level_db"]
+        assessment.reference_level_hz = summary["reference_level_hz"]
+
+        # A masking profile is also a loudness measurement. If the optional
+        # psychoacoustic battery was skipped — which it usually is — the
+        # reference level is the only estimate of the percept's level the record
+        # has, so it backfills the MML rather than leaving the therapy engine
+        # with nothing to work from. Never overwrites a directly measured MML.
+        if assessment.mml_db_sl is None and summary["reference_level_db"] is not None:
+            assessment.mml_db_sl = summary["reference_level_db"]
+        if assessment.pitch_match_hz is None and summary["reference_level_hz"] is not None:
+            assessment.pitch_match_hz = float(summary["reference_level_hz"])
 
     # Questionnaire item banks merge, so a patient can answer across sittings and
     # so a GAD-7 escalation adds to the GAD-2 items already stored.
@@ -569,6 +601,12 @@ def finalise_assessment(patient: Patient, assessment: Assessment) -> dict[str, A
         "red_flags": result["red_flags"],
         "escalations": result.get("escalations", []),
         "audiometry_plan": result.get("audiometry_plan", {}),
+        # The masking curve and reference level travel with the analysis so the
+        # report, the assessment result and the therapy engine all read one
+        # derivation rather than three clients recomputing a minimum.
+        "masking": masking.analyse(
+            assessment.masking_thresholds, assessment.masking_unmasked_hz
+        ),
     }
     assessment.icd11_codes = result["icd11"]
     assessment.status = AssessmentStatus.COMPLETE
@@ -903,6 +941,273 @@ def therapy_adherence(request):
             ),
         }
     )
+
+
+# --------------------------------------------------------------------------- #
+# Rehabilitation programme
+# --------------------------------------------------------------------------- #
+def _programme_start(patient: Patient, prescription: TherapyPrescription | None) -> Date:
+    """Day one of the programme.
+
+    The active prescription's creation date, because that is when a patient was
+    actually given something to do. Falling back to the first logged activity —
+    and only then to today — keeps the week number stable for a patient whose
+    prescription is regenerated: re-prescribing adapts the *content*, it does
+    not restart somebody's week 3 as week 1.
+    """
+    if prescription is not None:
+        return timezone.localtime(prescription.created_at).date()
+    first = RehabActivityLog.objects.filter(patient=patient).order_by("on_date").first()
+    return first.on_date if first else timezone.localdate()
+
+
+@api_view(["GET"])
+def rehab_programme(request):
+    """The patient's structured four-week rehabilitation programme.
+
+    Assembled server-side from the assessment, the active prescription and the
+    logged history, for the same reason `consultation` is: the clinician's view
+    of "what is this patient meant to be doing this week" has to be the patient's
+    view, and two clients deriving a schedule independently is how those drift.
+    """
+    patient = resolve_patient(request)
+    prescription = active_prescription(patient)
+    assessment = latest_complete(patient)
+    started = _programme_start(patient, prescription)
+
+    # Bounded to the programme window plus a week of slack, so a patient two
+    # years into the platform does not drag their whole history into a request
+    # that only needs a streak.
+    since = started - timedelta(days=7)
+    sessions = TherapySession.objects.filter(patient=patient, started_at__date__gte=since)
+    completions = RehabActivityLog.objects.filter(patient=patient, on_date__gte=since)
+
+    return Response(
+        rehab.build(
+            assessment=assessment,
+            prescription=prescription,
+            patient=patient,
+            sessions=list(sessions),
+            completions=list(completions),
+            started_on=started,
+        )
+    )
+
+
+@api_view(["POST", "DELETE"])
+def rehab_activity(request):
+    """Tick a rehabilitation activity off for a day, or untick it.
+
+    Idempotent by construction — the unique constraint on
+    (patient, activity_key, on_date) means a double-tap is one completion. A
+    patient correcting a mistake matters here: `DELETE` removes the entry rather
+    than writing a negative one, because a streak built on a mis-tap that cannot
+    be undone is a streak the patient stops believing.
+    """
+    patient = resolve_patient(request)
+
+    key = str(request.data.get("activity_key") or request.query_params.get("activity_key") or "").strip()
+    if key not in rehab.ACTIVITY_LIBRARY:
+        return Response({"detail": "Unknown activity."}, status=status.HTTP_400_BAD_REQUEST)
+
+    raw_date = request.data.get("on_date") or request.query_params.get("on_date")
+    try:
+        on_date = Date.fromisoformat(str(raw_date)) if raw_date else timezone.localdate()
+    except ValueError:
+        return Response({"detail": "Invalid date."}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Back-dating is allowed for the last week — people log yesterday's evening
+    # exercise the next morning — but not the future, which would let a patient
+    # complete a programme that has not happened.
+    today = timezone.localdate()
+    if on_date > today or (today - on_date).days > 7:
+        return Response(
+            {"detail": "Activities can only be logged for the last seven days."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if request.method == "DELETE":
+        RehabActivityLog.objects.filter(patient=patient, activity_key=key, on_date=on_date).delete()
+        audit(request, "rehab.activity.undo", "patient", patient.id, activity=key, on_date=on_date.isoformat())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    minutes = request.data.get("minutes")
+    try:
+        minutes = max(0, min(600, int(minutes))) if minutes is not None else int(
+            rehab.ACTIVITY_LIBRARY[key]["minutes"]
+        )
+    except (TypeError, ValueError):
+        minutes = int(rehab.ACTIVITY_LIBRARY[key]["minutes"])
+
+    entry, created = RehabActivityLog.objects.get_or_create(
+        patient=patient,
+        activity_key=key,
+        on_date=on_date,
+        defaults={"minutes": minutes, "note": str(request.data.get("note") or "")[:280]},
+    )
+    if not created and entry.minutes != minutes:
+        entry.minutes = minutes
+        entry.save(update_fields=["minutes"])
+
+    audit(request, "rehab.activity.done", "patient", patient.id, activity=key, on_date=on_date.isoformat())
+    return Response(
+        {
+            "activity_key": entry.activity_key,
+            "on_date": entry.on_date.isoformat(),
+            "minutes": entry.minutes,
+            "created": created,
+        },
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Daily monitoring
+# --------------------------------------------------------------------------- #
+def _monitoring_for(patient: Patient) -> dict[str, Any]:
+    """Assemble one patient's monitoring picture.
+
+    Shared by the patient's own view and the clinician's, deliberately: two
+    implementations of "how is this patient doing" is two answers, and the
+    consultation where they disagree is the one that matters.
+    """
+    prescription = active_prescription(patient)
+    assessment = latest_complete(patient)
+    started = _programme_start(patient, prescription)
+    since = started - timedelta(days=7)
+
+    check_ins = list(DailyCheckIn.objects.filter(patient=patient, on_date__gte=since))
+    activities = list(RehabActivityLog.objects.filter(patient=patient, on_date__gte=since))
+    sessions = list(TherapySession.objects.filter(patient=patient, started_at__date__gte=since))
+    appointments = list(
+        Appointment.objects.filter(patient=patient).select_related("clinician").order_by("-scheduled_for")[:10]
+    )
+
+    programme = rehab.build(
+        assessment=assessment,
+        prescription=prescription,
+        patient=patient,
+        sessions=sessions,
+        completions=activities,
+        started_on=started,
+    )
+
+    return monitoring_summary.build(
+        check_ins=check_ins,
+        activities=activities,
+        sessions=sessions,
+        appointments=appointments,
+        started_on=started,
+        today=timezone.localdate(),
+        programme_weeks=rehab.PROGRAMME_WEEKS,
+        rehab_progress=programme["progress"],
+    )
+
+
+@api_view(["GET"])
+def monitoring(request):
+    """The patient's own daily-monitoring dashboard."""
+    patient = resolve_patient(request)
+    payload = _monitoring_for(patient)
+    # Whether a clinician can see this. Surfaced to the patient rather than left
+    # implicit: somebody logging how they slept is entitled to know who reads it.
+    payload["shared_with"] = (
+        {"clinician_id": patient.clinician_id, "clinician_name": patient.clinician.full_name}
+        if patient.clinician_id
+        else None
+    )
+    return Response(payload)
+
+
+@api_view(["POST", "DELETE"])
+def monitoring_check_in(request):
+    """Record — or clear — today's self-report.
+
+    Upsert rather than append: one row per patient per day, so a patient who
+    reconsiders their rating in the evening corrects it instead of creating a
+    second reading that would drag the day's mean.
+    """
+    patient = resolve_patient(request)
+
+    raw_date = request.data.get("on_date") or request.query_params.get("on_date")
+    try:
+        on_date = Date.fromisoformat(str(raw_date)) if raw_date else timezone.localdate()
+    except ValueError:
+        return Response({"detail": "Invalid date."}, status=status.HTTP_400_BAD_REQUEST)
+
+    today = timezone.localdate()
+    if on_date > today or (today - on_date).days > 7:
+        return Response(
+            {"detail": "Check-ins can only be recorded for the last seven days."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if request.method == "DELETE":
+        DailyCheckIn.objects.filter(patient=patient, on_date=on_date).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    fields: dict[str, Any] = {}
+    for name in ("tinnitus_loudness", "tinnitus_annoyance", "sleep_quality", "stress_level", "mood"):
+        if name not in request.data:
+            continue
+        value = request.data[name]
+        if value is None:
+            fields[name] = None
+            continue
+        try:
+            fields[name] = round(min(10.0, max(0.0, float(value))), 1)
+        except (TypeError, ValueError):
+            return Response({"detail": f"{name} must be a number between 0 and 10."},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+    if not fields and "note" not in request.data:
+        return Response({"detail": "Nothing to record."}, status=status.HTTP_400_BAD_REQUEST)
+
+    fields["note"] = str(request.data.get("note") or "")[:500]
+
+    entry, created = DailyCheckIn.objects.update_or_create(
+        patient=patient, on_date=on_date, defaults={**fields, "recorded_at": timezone.now()}
+    )
+    audit(request, "monitoring.check_in", "patient", patient.id, on_date=on_date.isoformat())
+    return Response(
+        {
+            "on_date": entry.on_date.isoformat(),
+            "tinnitus_loudness": entry.tinnitus_loudness,
+            "tinnitus_annoyance": entry.tinnitus_annoyance,
+            "sleep_quality": entry.sleep_quality,
+            "stress_level": entry.stress_level,
+            "mood": entry.mood,
+            "note": entry.note,
+            "created": created,
+        },
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsClinician])
+def clinician_monitoring(request, patient_id: int):
+    """A clinician's view of one of their patients' monitoring data.
+
+    `assert_clinician_access` is the gate, and it is the same one every other
+    clinician endpoint uses: a clinician sees the patients assigned to them.
+    A patient who has not chosen a clinician has no one this can return for,
+    which is the intended behaviour — their monitoring stays private until they
+    enter into a care relationship.
+    """
+    patient = Patient.objects.select_related("user", "clinician").filter(pk=patient_id).first()
+    if patient is None:
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+    assert_clinician_access(request.user, patient)
+
+    payload = _monitoring_for(patient)
+    payload["patient"] = {
+        "id": patient.id,
+        "full_name": patient.user.full_name,
+        "mrn": patient.mrn,
+    }
+    audit(request, "monitoring.view", "patient", patient.id)
+    return Response(payload)
 
 
 @api_view(["GET"])
@@ -1249,26 +1554,54 @@ CONSULTATION_MODALITIES = ["teleaudiology", "in_person", "telephone"]
 
 
 # How long before and after the start a video consultation counts as "now".
-# The early window is deliberately generous: patients join a few minutes ahead,
-# and a button that only appears on the stroke of the hour reads as broken.
-JOIN_OPENS_MINUTES = 10
+#
+# Read from settings so the join window, the notice and any deployment override
+# all agree on one number. A client computing "ten minutes" independently is how
+# the notice fires at a different moment from the button appearing.
+JOIN_OPENS_MINUTES = dj_settings.CONSULTATION_JOIN_OPENS_MINUTES
 
 
 def _meeting_link_for(appointment: Appointment) -> str:
-    """The per-appointment link, falling back to the clinician's standing room."""
+    """The room this consultation happens in.
+
+    **Every consultation uses the same standing room** — see
+    `settings.CONSULTATION_MEET_LINK` for why. A per-appointment link is still
+    honoured if one has been set, so a clinician who needs a one-off room for a
+    particular consultation can still have it, and every historical appointment
+    that already carries a link keeps working. What changed is that setting one
+    is no longer required for the patient to be able to join.
+
+    Resolution order, most specific first:
+      1. a link set on this appointment,
+      2. the clinician's own standing room, if they have configured one,
+      3. the service-wide room.
+    """
     if appointment.meeting_link:
         return appointment.meeting_link
     profile = getattr(appointment.clinician, "clinician_profile", None)
-    return (profile.default_meeting_link if profile else "") or ""
+    if profile and profile.default_meeting_link:
+        return profile.default_meeting_link
+    return dj_settings.CONSULTATION_MEET_LINK or ""
 
 
-def _appointment_payload(appointment: Appointment) -> dict[str, Any]:
+def _appointment_payload(appointment: Appointment, *, reveal_link: bool = False) -> dict[str, Any]:
     """One appointment, with the join window resolved server-side.
 
     The client is told *whether* it can join, not the rules for working it out.
     Two clients computing "is it time yet?" from a start time and their own clock
     is how a patient ends up staring at a disabled button during their
     appointment because their laptop clock drifted.
+
+    `reveal_link` is the difference between the two audiences, and it is a
+    genuine difference rather than a permission check bolted on:
+
+    * A **patient** is not sent the room until the join window opens. Handing it
+      over early and asking the UI not to render it is not a visibility rule, it
+      is a suggestion — the value would still be in the network tab.
+    * A **clinician** is sent it always. They need it to set up, to paste into a
+      calendar invitation, and to open the room before the patient arrives.
+      Withholding it from them would be withholding it from the person running
+      the consultation.
     """
     profile = getattr(appointment.clinician, "clinician_profile", None)
     minutes = max(5, int(profile.slot_minutes)) if profile else 30
@@ -1279,6 +1612,30 @@ def _appointment_payload(appointment: Appointment) -> dict[str, Any]:
     is_online = appointment.modality == "teleaudiology"
     live = is_online and appointment.status == "scheduled" and opens <= now <= closes
 
+    # Which of the four consultation phases this appointment is in.
+    #
+    # Derived here rather than on the client for the same reason `can_join` is:
+    # a browser comparing the start time against its own clock decides the
+    # patient's consultation "has not started" while the clinician is already
+    # waiting in the room. One clock, on the server, settles it.
+    #
+    #   upcoming  → more than JOIN_OPENS_MINUTES away; no link is exposed
+    #   imminent  → inside the join window but not yet started
+    #   live      → running
+    #   ended     → past its end, or explicitly completed/cancelled
+    if appointment.status in {"cancelled", "no_show"}:
+        phase = "closed"
+    elif appointment.status == "completed" or now > closes:
+        phase = "ended"
+    elif now >= appointment.scheduled_for:
+        phase = "live"
+    elif now >= opens:
+        phase = "imminent"
+    else:
+        phase = "upcoming"
+
+    starts_in = int((appointment.scheduled_for - now).total_seconds())
+
     return {
         "id": appointment.id,
         "scheduled_for": appointment.scheduled_for.isoformat(),
@@ -1288,13 +1645,21 @@ def _appointment_payload(appointment: Appointment) -> dict[str, Any]:
         "status": appointment.status,
         "notes": appointment.notes,
         "clinician_name": appointment.clinician.full_name if appointment.clinician_id else None,
+        "clinician_specialization": (profile.specialization if profile else "") or "",
         "duration_minutes": minutes,
-        "meeting_link": link,
+        # Withheld from a patient until the window opens; always present for
+        # the clinician running the consultation. See `reveal_link` above.
+        "meeting_link": link if (reveal_link or live) else "",
         "has_meeting_link": bool(link),
         # `can_join` is the only thing the UI should gate the button on.
         "can_join": bool(live and link),
         "join_opens_at": opens.isoformat() if is_online else None,
         "is_online": is_online,
+        "phase": phase,
+        # Negative once the start time has passed. The client counts down from
+        # this rather than from `scheduled_for`, so a drifted clock shifts the
+        # countdown by its drift instead of changing which phase is shown.
+        "starts_in_seconds": starts_in,
     }
 
 
@@ -1418,6 +1783,68 @@ def consultation_doctors(request):
             "doctors": sched.directory(),
         }
     )
+
+
+@api_view(["POST"])
+def consultation_select_clinician(request):
+    """Confirm a clinician as this patient's own, without booking anything.
+
+    Separate from `consultation_request` on purpose. Choosing who looks after
+    you and choosing when to see them are two decisions, and forcing the first
+    to happen as a side effect of the second means a patient cannot browse the
+    directory, pick a doctor, and *then* look at their calendar — which is the
+    order people actually do it in.
+
+    Re-selection is allowed and is a transfer of care, so it is audited with
+    both the previous and the new clinician. Existing appointments are left
+    alone: an already-confirmed slot with the previous clinician is a commitment
+    they have both made, and silently moving it is worse than leaving it.
+    """
+    patient = resolve_patient(request)
+
+    raw = request.data.get("clinician_id")
+    try:
+        chosen_id = int(raw)
+    except (TypeError, ValueError):
+        return Response({"detail": "Choose a doctor."}, status=status.HTTP_400_BAD_REQUEST)
+
+    clinician = (
+        User.objects.select_related("clinician_profile")
+        .filter(pk=chosen_id, role=Role.CLINICIAN, is_active=True)
+        .first()
+    )
+    if clinician is None:
+        return Response({"detail": "That doctor is not available."}, status=status.HTTP_404_NOT_FOUND)
+
+    profile = getattr(clinician, "clinician_profile", None)
+    if profile is not None and not profile.accepting_patients:
+        return Response(
+            {"detail": f"{clinician.full_name} is not accepting new patients at the moment."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    previous_id = patient.clinician_id
+    patient.clinician = clinician
+    patient.save(update_fields=["clinician"])
+
+    audit(
+        request,
+        "consultation.select_clinician",
+        "patient",
+        patient.id,
+        clinician_id=clinician.id,
+        previous_clinician_id=previous_id,
+    )
+
+    block: dict[str, Any] = {
+        "id": clinician.id,
+        "name": clinician.full_name,
+        "email": clinician.email,
+        "assigned": True,
+        "changed": previous_id is not None and previous_id != clinician.id,
+    }
+    block.update(sched.profile_payload(clinician))
+    return Response({"clinician": block})
 
 
 def _bookable_clinician(request, patient) -> User | None:
@@ -1899,7 +2326,8 @@ def appointments(request):
     return Response(
         [
             {
-                **_appointment_payload(a),
+                # Clinician surface: the room is theirs to prepare with.
+                **_appointment_payload(a, reveal_link=True),
                 "patient_id": a.patient_id,
                 "patient_name": a.patient.user.full_name,
                 "patient_mrn": a.patient.mrn,
@@ -2049,7 +2477,12 @@ def clinician_appointment_detail(request, appointment_id: int):
         patient_id=appointment.patient_id,
         fields=changed,
     )
-    return Response({**_appointment_payload(appointment), "patient_name": appointment.patient.user.full_name})
+    return Response(
+        {
+            **_appointment_payload(appointment, reveal_link=True),
+            "patient_name": appointment.patient.user.full_name,
+        }
+    )
 
 
 APPOINTMENT_STATUSES = {"requested", "scheduled", "completed", "cancelled", "no_show"}

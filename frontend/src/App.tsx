@@ -8,7 +8,7 @@
  * persistently and offers one click to exit.
  */
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useSession } from "./state/session";
@@ -16,12 +16,20 @@ import { Brand, HotkeyProvider, Loading, Panel, ThemeToggle, ToastStack } from "
 import { LanguageSelector } from "./components/LanguageSelector";
 import { IconUser, NAV_ICONS } from "./components/icons";
 import { Tour, TourButton, useTour } from "./components/Tour";
+import {
+  Walkthrough,
+  hasCompletedWalkthrough,
+  markWalkthroughComplete,
+} from "./components/Walkthrough";
+import { OnboardingVideoModal } from "./components/OnboardingVideoModal";
+import { ConsultationNotice } from "./components/ConsultationNotice";
+import { api } from "./api/client";
 import { engine } from "./audio/engine";
 
 import Login from "./pages/Login";
 import PatientHome from "./pages/PatientHome";
 import Assessment from "./pages/Assessment";
-import Therapy from "./pages/Therapy";
+import Rehabilitation from "./pages/Therapy";
 import Chat from "./pages/Chat";
 import Consultation from "./pages/Consultation";
 import Results from "./pages/Results";
@@ -47,7 +55,7 @@ import Guide from "./pages/Guide";
 const PATIENT_NAV = [
   { to: "/", labelKey: "nav.overview", end: true },
   { to: "/assessment", labelKey: "nav.assessment" },
-  { to: "/therapy", labelKey: "nav.therapy" },
+  { to: "/rehabilitation", labelKey: "nav.rehabilitation" },
   { to: "/support", labelKey: "nav.support" },
   { to: "/consultation", labelKey: "nav.consultation" },
   { to: "/results", labelKey: "nav.results" },
@@ -86,10 +94,67 @@ export default function App() {
   const logout = useSession((s) => s.logout);
   const navigate = useNavigate();
   const tour = useTour(session?.role === "patient" ? "patient" : "clinician");
+  /**
+   * Where the patient is in the onboarding sequence.
+   *
+   *   idle  → nothing showing
+   *   video → the introduction video modal
+   *   tour  → the six-step spotlight walkthrough
+   *
+   * One value rather than two booleans, because "video open" and "walkthrough
+   * open" are mutually exclusive and two flags make the illegal state
+   * representable — which is how you end up with a spotlight highlighting
+   * something behind a modal.
+   */
+  const [onboarding, setOnboarding] = useState<"idle" | "video" | "tour">("idle");
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
+
+  /**
+   * Offer the walkthrough exactly once, to a genuinely new patient.
+   *
+   * Three conditions, and each rules out a different false positive:
+   *
+   *  - **Patient only.** A clinician has their own console tour; the six steps
+   *    here describe screens their role does not serve.
+   *  - **Not already completed**, keyed by user id so a shared device does not
+   *    carry one patient's state to the next.
+   *  - **No completed assessment.** This is the one that separates "just signed
+   *    up" from "cleared their browser". Somebody six months into treatment
+   *    being ambushed by an onboarding tour reads as the product breaking, and
+   *    the assessment is the only durable, server-side signal of whether they
+   *    have actually started.
+   */
+  useEffect(() => {
+    if (!session || session.role !== "patient") return;
+    if (hasCompletedWalkthrough(session.user_id)) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const assessments = await api.assessments.list();
+        const started = assessments.some((row) => row.status === "complete");
+        if (cancelled) return;
+        if (started) markWalkthroughComplete(session.user_id);
+        else setOnboarding("video");
+      } catch {
+        // The list failing is not a reason to withhold onboarding from someone
+        // who may genuinely be new — but it is a reason not to loop on it.
+        if (!cancelled) setOnboarding("video");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  /** Sequence finished or abandoned — either way it does not come back. */
+  function endOnboarding() {
+    if (session) markWalkthroughComplete(session.user_id);
+    setOnboarding("idle");
+  }
 
   // Never leave audio running when the app unmounts or the tab is hidden for
   // good — a masker playing behind a closed tab is a real complaint.
@@ -228,7 +293,10 @@ export default function App() {
                 </>
               )}
               <LanguageSelector variant="compact" />
-              <TourButton onClick={tour.restart} />
+              {/* For a patient the `?` replays the full walkthrough, which is
+                  what the Help section promises; clinicians keep the pointer
+                  tour, which is the only one written for their console. */}
+              <TourButton onClick={isClinician ? tour.restart : () => setOnboarding("video")} />
               <ThemeToggle />
             </div>
           </header>
@@ -255,7 +323,12 @@ export default function App() {
               <>
                 <Route path="/" element={<PatientHome />} />
                 <Route path="/assessment" element={<Assessment />} />
-                <Route path="/therapy" element={<Therapy />} />
+                <Route path="/rehabilitation" element={<Rehabilitation />} />
+                {/* The module was renamed from Therapy to Rehabilitation. The
+                    old path is kept as a permanent redirect rather than
+                    deleted: it is in patients' history, in the seeded demo
+                    links, and in any note a clinician has already written. */}
+                <Route path="/therapy" element={<Navigate to="/rehabilitation" replace />} />
                 <Route path="/support" element={<Chat />} />
                 <Route path="/consultation" element={<Consultation />} />
                 <Route path="/results" element={<Results />} />
@@ -270,7 +343,34 @@ export default function App() {
         </div>
       </div>
 
-      <Tour role={isClinician ? "clinician" : "patient"} state={tour} />
+      {/* Rendered outside the routed content so the spotlight can measure
+          elements on whichever screen the current step navigated to. */}
+      {/* The video plays first; finishing or skipping it hands straight over
+          to the walkthrough, which is what makes this one sequence rather than
+          two things that both happen to appear on first login. */}
+      <OnboardingVideoModal
+        open={onboarding === "video" && !isClinician}
+        onSkip={endOnboarding}
+        onContinue={() => setOnboarding("tour")}
+      />
+
+      <Walkthrough
+        open={onboarding === "tour" && !isClinician}
+        onClose={endOnboarding}
+        onFinish={endOnboarding}
+      />
+
+      {/* Ten-minute consultation notice. Outside the routed content so it
+          reaches a patient wherever they are in the app, not only on the two
+          screens that render the join button. */}
+      {!isClinician && <ConsultationNotice />}
+
+      {/* Clinicians only. The pointer tour and the spotlight walkthrough are two
+          onboarding overlays, and a new patient was getting both — the "Welcome
+          to EchoSense" modal on top of the walkthrough's first step. The
+          walkthrough is the patient onboarding now; this stays for the console,
+          which is the one role it was written for. */}
+      {isClinician && <Tour role="clinician" state={tour} />}
       <ToastStack />
     </HotkeyProvider>
   );

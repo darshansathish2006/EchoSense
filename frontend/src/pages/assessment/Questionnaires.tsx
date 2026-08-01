@@ -115,7 +115,25 @@ export interface QuestionnaireResult {
 }
 
 /** The battery every patient completes. */
-const CORE: string[] = ["vas", "thi", "sleep_screen", "gad2", "phq2", "pss4"];
+/**
+ * The core battery, split into two phases around the hearing measurement.
+ *
+ * **Phase 1 — describing the tinnitus.** The VAS scales and the THI ask what
+ * the percept is like and how much it interferes. They belong before the
+ * measurement because they are the patient's account of the thing that is about
+ * to be measured, and asking them afterwards contaminates the answers: someone
+ * who has just spent ten minutes discovering their tinnitus is only 32 dB does
+ * not rate its loudness the way they would have beforehand.
+ *
+ * **Phase 2 — the comorbidity screeners.** Sleep, anxiety, mood and stress are
+ * about the patient rather than the percept, and nothing in the hearing
+ * measurement changes how they should be answered. They sit after it so the
+ * long, quiet part of the assessment is broken up by the interactive part
+ * rather than being eighteen questions in a row.
+ */
+const PHASE_ONE: string[] = ["vas", "thi"];
+const PHASE_TWO: string[] = ["sleep_screen", "gad2", "phq2", "pss4"];
+const CORE: string[] = [...PHASE_ONE, ...PHASE_TWO];
 
 /**
  * screener -> the long form it unlocks, and the key naming why it is worth the
@@ -148,12 +166,22 @@ export default function Questionnaires({
   instruments,
   onComplete,
   initial,
+  phase = "all",
 }: {
   instruments: Record<string, InstrumentSpec> | null;
   onComplete(result: QuestionnaireResult): void;
   initial?: Partial<QuestionnaireResult>;
+  /**
+   * Which half of the battery to administer. `all` runs both, which is what a
+   * caller that has not been split wants and keeps this component usable on its
+   * own. Escalations only ever belong to phase two — every screener that can
+   * unlock one lives there.
+   */
+  phase?: "one" | "two" | "all";
 }) {
   const { t } = useTranslation();
+  const battery =
+    phase === "one" ? PHASE_ONE : phase === "two" ? PHASE_TWO : CORE;
   const [answers, setAnswers] = useState<Record<string, Record<string, number | string>>>(() => ({
     thi: { ...(initial?.thi_items ?? {}) },
     vas: { ...(initial?.vas ?? {}) },
@@ -165,7 +193,9 @@ export default function Questionnaires({
     pss10: { ...(initial?.pss10_items ?? {}) },
     psqi: { ...(initial?.psqi_items ?? {}) },
   }));
-  const [current, setCurrent] = useState<string>(CORE[0]);
+  const [current, setCurrent] = useState<string>(
+    phase === "two" ? PHASE_TWO[0] : PHASE_ONE[0]
+  );
   const [index, setIndex] = useState(0);
   /** Long forms the patient has opted into, and ones they have waved off. */
   const [accepted, setAccepted] = useState<Set<string>>(new Set(initial?.escalated ?? []));
@@ -222,6 +252,9 @@ export default function Questionnaires({
   const offers = useMemo(() => {
     const list: { screener: string; to: string; key: string; score: number; cutoff: number }[] = [];
     for (const [screener, rule] of Object.entries(ESCALATION)) {
+      // Phase one has no screeners that escalate, and offering a long form on a
+      // screen that does not administer its trigger would be incoherent.
+      if (!battery.includes(screener)) continue;
       const spec = instruments?.[screener];
       if (!spec) continue;
       const answered = Object.keys(answers[screener] ?? {}).length;
@@ -232,7 +265,7 @@ export default function Questionnaires({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, instruments]);
+  }, [answers, instruments, battery]);
 
   const unlocked = useMemo(
     () => offers.filter((o) => accepted.has(o.to)).map((o) => o.to),
@@ -242,7 +275,7 @@ export default function Questionnaires({
     () => offers.filter((o) => !accepted.has(o.to) && !declined.has(o.to)),
     [offers, accepted, declined]
   );
-  const sequence = useMemo(() => [...CORE, ...unlocked], [unlocked]);
+  const sequence = useMemo(() => [...battery, ...unlocked], [battery, unlocked]);
 
   const spec = instruments?.[current];
   const items = useMemo(() => itemsFor(current), [itemsFor, current]);
@@ -257,7 +290,7 @@ export default function Questionnaires({
   // back and change the screener answer. Leaving them stranded on a step that no
   // longer exists in the sequence would be a dead end.
   useEffect(() => {
-    if (!sequence.includes(current)) setCurrent(CORE[0]);
+    if (!sequence.includes(current)) setCurrent(sequence[0]);
   }, [sequence, current]);
 
   function optionsFor(instrumentKey: string, currentItem: Item): Option[] {
@@ -309,7 +342,13 @@ export default function Questionnaires({
   const progress = sequence.map((key) => {
     const total = itemsFor(key).length;
     const answered = Object.keys(answers[key] ?? {}).length;
-    return { key, answered, total, complete: total > 0 && answered >= total, escalated: !CORE.includes(key) };
+    return {
+      key,
+      answered,
+      total,
+      complete: total > 0 && answered >= total,
+      escalated: !battery.includes(key),
+    };
   });
 
   const coreProgress = progress.filter((p) => !p.escalated);
@@ -331,13 +370,19 @@ export default function Questionnaires({
       Object.fromEntries(
         Object.entries(source).filter(([, v]) => typeof v === "number").map(([k, v]) => [k, v as number])
       );
+    // Only the instruments this phase administered. Posting an empty
+    // `gad2_items` from phase one would look identical to a patient answering
+    // nothing, and the server merges item banks — an empty merge is harmless,
+    // but "we asked and got nothing" and "we did not ask" must stay distinct in
+    // the record.
+    const inPhase = (key: string) => sequence.includes(key);
     onComplete({
-      thi_items: numeric(answers.thi),
-      vas: numeric(answers.vas),
-      gad2_items: numeric(answers.gad2),
-      phq2_items: numeric(answers.phq2),
-      pss4_items: numeric(answers.pss4),
-      sleep_screen_items: numeric(answers.sleep_screen),
+      thi_items: inPhase("thi") ? numeric(answers.thi) : {},
+      vas: inPhase("vas") ? numeric(answers.vas) : {},
+      gad2_items: inPhase("gad2") ? numeric(answers.gad2) : {},
+      phq2_items: inPhase("phq2") ? numeric(answers.phq2) : {},
+      pss4_items: inPhase("pss4") ? numeric(answers.pss4) : {},
+      sleep_screen_items: inPhase("sleep_screen") ? numeric(answers.sleep_screen) : {},
       // Only the incremental items. The server merges these onto the screener
       // answers already stored in the same item bank, so the long form is scored
       // over its full published item set.
@@ -621,21 +666,13 @@ export default function Questionnaires({
             </div>
           </Panel>
 
-          {/* -- why the battery is this length -------------------------------- */}
-          <Panel tone="sunken" tight>
-            <span className="label">{t("questionnaires.whyFewTitle")}</span>
-            <p className="meta" style={{ marginTop: "var(--s1)" }}>
-              {t("questionnaires.whyFewBody")}
-            </p>
-            {unlocked.length > 0 && (
-              <p className="row row--tight meta" style={{ marginTop: "var(--s2)", color: "var(--ok-ink)" }}>
-                <IconCheck size={13} />
-                {t("questionnaires.added", {
-                  list: unlocked.map((u) => instruments[u]?.abbrev ?? u).join(", "),
-                })}
-              </p>
-            )}
-          </Panel>
+          {/* The "Why so few questions?" card was removed. It explained the
+              stepped-screening design to the patient mid-questionnaire, which
+              is a justification of the instrument rather than something they
+              need in order to answer it. What it also carried — the list of
+              long forms that had been added — is already visible in two places:
+              the step rail prefixes escalated instruments with "+", and the
+              offer panel above names each one as the patient accepts it. */}
 
           {current === "thi" && (
             <Panel tone="sunken" tight>

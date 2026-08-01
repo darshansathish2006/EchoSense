@@ -48,11 +48,28 @@ import Calibration, { type CalibrationResult } from "./assessment/Calibration";
 import Audiometry, { type AudiometryResult } from "./assessment/Audiometry";
 import TinnitusMatch, { type MatchResult } from "./assessment/TinnitusMatch";
 import Questionnaires, { type QuestionnaireResult } from "./assessment/Questionnaires";
+import HearingMeasurement, {
+  MASKING_FREQUENCIES,
+  type HearingMeasurementResult,
+} from "./assessment/HearingMeasurement";
+import { ReferenceLevelPanel } from "../components/ReferenceLevel";
 
+/**
+ * The assessment, in the order a clinician would actually take it.
+ *
+ * History, then the patient's account of the percept, then the objective
+ * measurement of it, then the comorbidity screeners, then interpretation. The
+ * previous order put every questionnaire after the hearing test, which had two
+ * problems: the tinnitus VAS ratings were being given by someone who had just
+ * been told their tinnitus measures 32 dB — which changes the answer — and the
+ * assessment ended with eighteen consecutive questions instead of ending with
+ * the result.
+ */
 const STEPS = [
   { key: "intake", minutes: 2 },
-  { key: "hearing", minutes: 5 },
-  { key: "questionnaires", minutes: 3 },
+  { key: "questionnaire", minutes: 2 },
+  { key: "hearing", minutes: 6 },
+  { key: "screeners", minutes: 2 },
   { key: "results", minutes: 0 },
 ];
 
@@ -69,7 +86,7 @@ const COMORBIDITY_OPTIONS = [
   "Ear infection history", "Headache", "Visual disturbance",
 ];
 
-type HearingPhase = "calibration" | "audiometry";
+type HearingPhase = "calibration" | "audiometry" | "measurement";
 
 export default function Assessment() {
   const { t } = useTranslation();
@@ -84,6 +101,8 @@ export default function Assessment() {
   const [fatal, setFatal] = useState<unknown>(null);
 
   const [hearingPhase, setHearingPhase] = useState<HearingPhase>("calibration");
+  /** Kept so the results step can show the curve without a refetch. */
+  const [measurement, setMeasurement] = useState<HearingMeasurementResult | null>(null);
   const [offerOptional, setOfferOptional] = useState(false);
   const [doingOptional, setDoingOptional] = useState(false);
 
@@ -208,7 +227,9 @@ export default function Assessment() {
     try {
       await saveModule({ audiogram: result.audiogram }, ["audiometry"]);
       if (!result.reliable) toast(t("assessment.toast.audiometryFlagged"), "crit");
-      markDone("hearing", 2);
+      // Audiometry is the last part of the hearing step's *calibration* half;
+      // the three measurement modules follow before the step is done.
+      setHearingPhase("measurement");
     } catch (error) {
       toast(error instanceof ApiError ? error.message : t("assessment.toast.audiometryFailed"), "crit");
     } finally {
@@ -216,13 +237,36 @@ export default function Assessment() {
     }
   }
 
+  /**
+   * Phase one: the tinnitus VAS scales and the THI.
+   *
+   * Saved on its own rather than held in memory until the end, so a patient who
+   * stops after the hearing test still has their handicap score on the record.
+   * Item banks merge server-side, so two partial saves and one whole save
+   * produce the same stored assessment.
+   */
+  async function submitQuestionnairePhaseOne(result: QuestionnaireResult) {
+    setSaving(true);
+    try {
+      await saveModule(
+        { thi_items: result.thi_items, vas: result.vas },
+        ["thi", "vas"]
+      );
+      markDone("questionnaire", 2);
+    } catch (error) {
+      setFatal(error);
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.answersFailed"), "crit");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** Phase two: the sleep, anxiety, mood and stress screeners, plus escalations. */
   async function submitQuestionnaires(result: QuestionnaireResult) {
     setSaving(true);
     try {
       await saveModule(
         {
-          thi_items: result.thi_items,
-          vas: result.vas,
           gad2_items: result.gad2_items,
           phq2_items: result.phq2_items,
           pss4_items: result.pss4_items,
@@ -236,12 +280,12 @@ export default function Assessment() {
           // and "not asked" must never be confused with "asked and negative".
           deferred_instruments: result.deferred,
         },
-        ["thi", "vas", "gad2", "phq2", "pss4", "sleep_screen", ...result.escalated]
+        ["gad2", "phq2", "pss4", "sleep_screen", ...result.escalated]
       );
       if (result.deferred.length > 0) {
         toast(t("assessment.toast.deferredFlagged"), "info");
       }
-      setCompleted((prev) => new Set(prev).add("questionnaires"));
+      setCompleted((prev) => new Set(prev).add("screeners"));
       // Offer the optional psychoacoustic battery rather than finalising straight
       // away — the patient chooses, having been told what it buys them.
       setOfferOptional(true);
@@ -249,6 +293,36 @@ export default function Assessment() {
     } catch (error) {
       setFatal(error);
       toast(error instanceof ApiError ? error.message : t("assessment.toast.answersFailed"), "crit");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
+   * The three hearing-measurement modules: pitch, loudness, masking profile.
+   *
+   * The reference level is *not* posted — the server derives it from the
+   * thresholds so a stale client cannot submit a summary that disagrees with
+   * the data underneath it.
+   */
+  async function submitHearingMeasurement(result: HearingMeasurementResult) {
+    setSaving(true);
+    try {
+      const saved = await saveModule(
+        {
+          pitch_match_hz: result.pitch_match_hz,
+          loudness_match_db_hl: result.loudness_match_db_hl,
+          masking_thresholds: result.masking_thresholds,
+          masking_unmasked_hz: result.masking_unmasked_hz,
+        },
+        ["pitch_match", "loudness_match", "masking_profile"]
+      );
+      setMeasurement(result);
+      setAssessment(saved);
+      markDone("hearing", 3);
+    } catch (error) {
+      setFatal(error);
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.matchFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -299,7 +373,7 @@ export default function Assessment() {
       } else {
         toast(t("assessment.toast.complete"), "ok");
       }
-      markDone("questionnaires", 3);
+      markDone("screeners", 4);
     } catch (error) {
       setFatal(error);
       toast(error instanceof ApiError ? error.message : t("assessment.toast.finaliseFailed"), "crit");
@@ -314,7 +388,7 @@ export default function Assessment() {
   const totalMinutes = STEPS.reduce((sum, s) => sum + s.minutes, 0);
 
   return (
-    <div className="stack stack-6">
+    <div className="stack stack-6" data-tour="assessment">
       <header className="stack stack-2">
         <div className="row row--between">
           <div className="stack stack-1">
@@ -518,15 +592,28 @@ export default function Assessment() {
         </div>
       )}
 
-      {/* =================================================== 1 · hearing === */}
+      {/* ============================================= 1 · questionnaire === */}
+      {/* The patient's own account of the percept, before it is measured. */}
       {step === 1 && (
+        <Questionnaires
+          instruments={instruments.data?.instruments ?? null}
+          phase="one"
+          onComplete={submitQuestionnairePhaseOne}
+        />
+      )}
+
+      {/* =================================================== 2 · hearing === */}
+      {step === 2 && (
         <div className="stack stack-5">
           <div className="row row--tight">
             <Chip tone={hearingPhase === "calibration" ? "signal" : "ok"} dot>
               {t("assessment.hearing.stepSetup")}
             </Chip>
-            <Chip tone={hearingPhase === "audiometry" ? "signal" : "ghost"} dot>
+            <Chip tone={hearingPhase === "audiometry" ? "signal" : hearingPhase === "measurement" ? "ok" : "ghost"} dot>
               {t("assessment.hearing.stepTest")}
+            </Chip>
+            <Chip tone={hearingPhase === "measurement" ? "signal" : "ghost"} dot>
+              {t("assessment.hearing.stepMeasure")}
             </Chip>
           </div>
 
@@ -555,22 +642,30 @@ export default function Assessment() {
                 initial={assessment?.device_profile as Partial<CalibrationResult> | undefined}
               />
             </>
-          ) : (
+          ) : hearingPhase === "audiometry" ? (
             <Audiometry onComplete={submitAudiometry} initialAudiogram={assessment?.audiogram} />
+          ) : (
+            /* Pitch, loudness and the masking profile — the three modules the
+               therapy prescription is actually derived from. */
+            <HearingMeasurement
+              onComplete={submitHearingMeasurement}
+              initial={measurement ?? undefined}
+            />
           )}
         </div>
       )}
 
-      {/* ============================================ 2 · questionnaires === */}
-      {step === 2 && !offerOptional && !doingOptional && (
+      {/* ================================================= 3 · screeners === */}
+      {step === 3 && !offerOptional && !doingOptional && (
         <Questionnaires
           instruments={instruments.data?.instruments ?? null}
+          phase="two"
           onComplete={submitQuestionnaires}
         />
       )}
 
       {/* -- optional psychoacoustics offer ---------------------------------- */}
-      {step === 2 && offerOptional && !doingOptional && (
+      {step === 3 && offerOptional && !doingOptional && (
         <div className="grid grid-sidebar" style={{ ["--aside" as string]: "300px" }}>
           <Panel title={t("assessment.optional.title")} bracketed tone="signal">
             <div className="stack stack-5">
@@ -631,7 +726,7 @@ export default function Assessment() {
         </div>
       )}
 
-      {step === 2 && doingOptional && (
+      {step === 3 && doingOptional && (
         <TinnitusMatch
           audiogram={assessment?.audiogram ?? {}}
           laterality={laterality}
@@ -644,21 +739,67 @@ export default function Assessment() {
       )}
 
       {/* ==================================================== 3 · results === */}
-      {step === 3 && (
-        <ReviewStep assessment={assessment} analysis={analysis} onGoToTherapy={() => navigate("/therapy")} />
+      {/* ================================================ 4 · interpretation */}
+      {step === 4 && (
+        <ReviewStep
+          assessment={assessment}
+          analysis={analysis}
+          measurement={measurement}
+          onGoToTherapy={() => navigate("/rehabilitation")}
+        />
       )}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------- */
+/**
+ * A client-side stand-in for the server's masking analysis.
+ *
+ * Deliberately minimal: it computes the same minimum the server does and
+ * nothing else, because anything more would be a second implementation of a
+ * clinical derivation. Used only in the seconds between the masking module
+ * finishing and the finalised analysis coming back.
+ */
+function localMaskingSummary(measurement: HearingMeasurementResult) {
+  const entries = Object.entries(measurement.masking_thresholds)
+    .map(([hz, db]) => ({ hz: Number(hz), db }))
+    .sort((a, b) => a.db - b.db || a.hz - b.hz);
+  const best = entries[0] ?? null;
+  return {
+    curve: MASKING_FREQUENCIES.map((hz) => {
+      const db = measurement.masking_thresholds[String(hz)];
+      const cannot = measurement.masking_unmasked_hz.includes(hz);
+      return {
+        hz,
+        threshold_db: db ?? null,
+        masked: cannot ? false : db !== undefined ? true : null,
+        tested: db !== undefined || cannot,
+      };
+    }),
+    reference_level_db: best?.db ?? null,
+    reference_level_hz: best?.hz ?? null,
+    maskable: Boolean(best),
+    safe: best ? best.db <= 85 : null,
+    // The shape classification is the server's job — this fallback says so
+    // rather than guessing at a band it has no cut-points for.
+    selectivity: "not_measured",
+    spread_db: null,
+    interpretation: best ? (best.db <= 25 ? "easily_masked" : best.db <= 45 ? "moderately_masked" : "hard_to_mask") : "unmaskable",
+    tested_count: entries.length,
+    unmaskable_count: measurement.masking_unmasked_hz.length,
+  };
+}
+
 function ReviewStep({
   assessment,
   analysis,
+  measurement,
   onGoToTherapy,
 }: {
   assessment: AssessmentRow | null;
   analysis: Analysis | null;
+  measurement: HearingMeasurementResult | null;
   onGoToTherapy(): void;
 }) {
   const { t } = useTranslation();
@@ -669,6 +810,20 @@ function ReviewStep({
   const outputs = analysis.prediction?.outputs ?? {};
   const flags = analysis.red_flags.flags;
   const escalations = (analysis as any).escalations ?? [];
+  /**
+   * The masking curve and reference level.
+   *
+   * The server's derivation is authoritative — it computes the minimum from the
+   * stored thresholds, so the report, the therapy engine and this screen cannot
+   * disagree. `measurement` is only the local fallback for the moment between
+   * the modules finishing and the finalise response arriving, and it is marked
+   * as such so nothing downstream mistakes it for the stored value.
+   */
+  const masking =
+    (analysis as any).masking ??
+    (measurement && Object.keys(measurement.masking_thresholds).length > 0
+      ? localMaskingSummary(measurement)
+      : null);
 
   return (
     <div className="stack stack-6">
@@ -734,6 +889,13 @@ function ReviewStep({
           />
         </Panel>
       </div>
+
+      {/* The headline result of the hearing measurement. Placed before the
+          escalation notes and the charts because it is the number the patient
+          was asked to sit through eight frequencies to produce. */}
+      {masking && masking.tested_count > 0 && (
+        <ReferenceLevelPanel summary={masking} />
+      )}
 
       {escalations.length > 0 && (
         <Panel tone="info" title={t("assessment.review.escalationsTitle")} tight>

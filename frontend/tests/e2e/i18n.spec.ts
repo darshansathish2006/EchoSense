@@ -82,7 +82,8 @@ test.describe("language selection", () => {
     // the right outcome for the app and a strict-mode violation for the test.
     const rail = page.getByRole("navigation", { name: /முதன்மை வழிசெலுத்தல்/ });
     await expect(rail.getByRole("link", { name: /மேலோட்டம்/ })).toBeVisible({ timeout: 15_000 });
-    await expect(rail.getByRole("link", { name: /சிகிச்சை/ })).toBeVisible();
+    // "மறுவாழ்வு" — the module was renamed from Therapy to Rehabilitation.
+    await expect(rail.getByRole("link", { name: /மறுவாழ்வு/ })).toBeVisible();
     await expect(rail.getByRole("link", { name: /மருத்துவர் ஆலோசனை/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /வெளியேறு/ })).toBeVisible();
 

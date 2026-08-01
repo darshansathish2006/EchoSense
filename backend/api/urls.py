@@ -47,6 +47,15 @@ urlpatterns = [
     path("api/therapy/sessions", views.therapy_sessions),
     path("api/therapy/adherence", views.therapy_adherence),
     path("api/therapy/spectrum", views.therapy_spectrum),
+
+    # -- rehabilitation (the structured programme built on the prescription) - #
+    path("api/rehab/programme", views.rehab_programme),
+    path("api/rehab/activity", views.rehab_activity),
+
+    # -- daily monitoring (patient self-report + clinician oversight) -------- #
+    path("api/monitoring", views.monitoring),
+    path("api/monitoring/check-in", views.monitoring_check_in),
+    path("api/clinician/patients/<int:patient_id>/monitoring", views.clinician_monitoring),
     path("api/therapy/preview", views.therapy_preview),
 
     # -- diary -------------------------------------------------------------- #
@@ -61,6 +70,7 @@ urlpatterns = [
     path("api/consultation", views.consultation),
     path("api/consultation/doctors", views.consultation_doctors),
     path("api/consultation/slots", views.consultation_slots),
+    path("api/consultation/select-clinician", views.consultation_select_clinician),
     path("api/consultation/request", views.consultation_request),
     path("api/consultation/<int:appointment_id>/cancel", views.consultation_cancel),
 

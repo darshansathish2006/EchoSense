@@ -406,6 +406,17 @@ export interface Prescription {
 }
 
 /* ------------------------------- consultation ----------------------------- */
+/**
+ * Where an appointment sits relative to its join window, decided by the server.
+ *
+ *   upcoming → more than ten minutes away; the meeting link is not even sent
+ *   imminent → inside the ten-minute window, link live, countdown running
+ *   live     → in progress
+ *   ended    → finished; the summary replaces the join button
+ *   closed   → cancelled or missed
+ */
+export type ConsultationPhase = "upcoming" | "imminent" | "live" | "ended" | "closed";
+
 export interface ConsultationAppointment {
   id: number;
   scheduled_for: string;
@@ -415,9 +426,14 @@ export interface ConsultationAppointment {
   status: string;
   notes: string;
   clinician_name: string | null;
+  clinician_specialization: string;
   duration_minutes: number;
+  /** Empty until the join window opens — the server withholds it, not the UI. */
   meeting_link: string;
   has_meeting_link: boolean;
+  phase: ConsultationPhase;
+  /** Seconds until the start, negative once it has passed. Server clock. */
+  starts_in_seconds: number;
   /**
    * Whether the join button should be live, decided by the server.
    *
@@ -565,6 +581,124 @@ export interface CaseloadRow {
   triage_reasons: string[];
 }
 
+/* ------------------------------- rehabilitation --------------------------- */
+export interface RehabActivity {
+  key: string;
+  category: string;
+  slot: string;
+  minutes: number;
+  /** Why this activity is prescribed — a key, rendered from `rehab.reason.*`. */
+  because: string | null;
+  core: boolean;
+}
+
+export interface RehabWeek {
+  week: number;
+  sound_minutes: number;
+  activities: string[];
+  introduces: string | null;
+  goals: { key: string; target: number }[];
+}
+
+export interface RehabProgress {
+  started_on: string;
+  week: number;
+  week_of: number;
+  week_start: string;
+  week_end: string;
+  day_of_programme: number;
+  streak_days: number;
+  active_days: number;
+  week_active_days: number;
+  week_completion_pct: number;
+  overall_completion_pct: number;
+  completed_today: string[];
+  remaining_today: string[];
+  next_milestone: { week: number; introduces: string | null } | null;
+  programme_complete: boolean;
+}
+
+export interface RehabProgramme {
+  severity: {
+    band: string;
+    thi_score: number | null;
+    anxious: boolean;
+    stressed: boolean;
+    sleep_disrupted: boolean;
+    low_mood: boolean;
+    hyperacusis: boolean;
+    hearing_grade: string | null;
+  };
+  activities: RehabActivity[];
+  today: RehabActivity[];
+  weeks: RehabWeek[];
+  current_week: RehabWeek;
+  progress: RehabProgress;
+  has_assessment: boolean;
+  has_prescription: boolean;
+  programme_weeks: number;
+}
+
+/* --------------------------------- monitoring ----------------------------- */
+export interface MonitoringMetric {
+  direction: "lower_better" | "higher_better";
+  daily: { date: string; value: number }[];
+  weekly: { week: number; start: string; end: string; mean: number | null; n: number; confident: boolean }[];
+  trend: {
+    baseline: number | null;
+    current: number | null;
+    delta: number | null;
+    direction: "improving" | "worsening" | "steady" | null;
+    n: number;
+  };
+}
+
+export interface Monitoring {
+  started_on: string;
+  today: string;
+  programme_weeks: number;
+  day_of_programme: number;
+  metrics: Record<string, MonitoringMetric>;
+  check_in: {
+    streak_days: number;
+    total_days: number;
+    logged_today: boolean;
+    dates: string[];
+  };
+  adherence: {
+    active_days: number;
+    elapsed_days: number;
+    pct: number;
+    session_days: number;
+    activity_days: number;
+    streak_days: number;
+    dates: string[];
+  };
+  rehab: Partial<RehabProgress>;
+  consultations: {
+    id: number;
+    scheduled_for: string;
+    status: string;
+    kind: string;
+    clinician_name: string | null;
+  }[];
+  recovery_pct: number | null;
+  /** Null until the patient chooses a clinician — see the endpoint's note. */
+  shared_with: { clinician_id: number; clinician_name: string } | null;
+  /** Present only on the clinician-facing variant. */
+  patient?: { id: number; full_name: string; mrn: string };
+}
+
+export interface CheckInBody {
+  tinnitus_loudness?: number | null;
+  tinnitus_annoyance?: number | null;
+  sleep_quality?: number | null;
+  stress_level?: number | null;
+  mood?: number | null;
+  note?: string;
+  on_date?: string;
+}
+
 export interface ChatReply {
   reply: string;
   intent: string;
@@ -682,10 +816,59 @@ export const api = {
       request<{ clinician: ClinicianSchedule | null; days: SlotDay[] }>("/api/consultation/slots", {
         query: { clinician_id: clinicianId ?? null, date: date ?? null },
       }),
+    /**
+     * Confirm a doctor as this patient's own, without booking a slot.
+     *
+     * Separate from `request` because choosing who looks after you and choosing
+     * when to see them are two decisions — see the endpoint's own note.
+     */
+    selectClinician: (clinicianId: number) =>
+      request<{ clinician: Consultation["clinician"] & { changed: boolean } }>(
+        "/api/consultation/select-clinician",
+        { method: "POST", body: { clinician_id: clinicianId } }
+      ),
     request: (body: Record<string, unknown>) =>
       request<ConsultationAppointment>("/api/consultation/request", { method: "POST", body }),
     cancel: (appointmentId: number) =>
       request<ConsultationAppointment>(`/api/consultation/${appointmentId}/cancel`, { method: "POST" }),
+  },
+
+  /**
+   * The structured rehabilitation programme built on top of the prescription.
+   *
+   * Distinct from `therapy`, which is the acoustic prescription and its player.
+   * This is the schedule, the goals and the progress around it.
+   */
+  rehab: {
+    programme: () => request<RehabProgramme>("/api/rehab/programme"),
+    complete: (activityKey: string, minutes?: number) =>
+      request<{ activity_key: string; on_date: string; minutes: number; created: boolean }>(
+        "/api/rehab/activity",
+        { method: "POST", body: { activity_key: activityKey, minutes } }
+      ),
+    undo: (activityKey: string) =>
+      request<void>("/api/rehab/activity", {
+        method: "DELETE",
+        query: { activity_key: activityKey },
+      }),
+  },
+
+  /**
+   * Daily monitoring: the patient's own self-report, and the trends built from
+   * it together with their rehabilitation activity.
+   */
+  monitoring: {
+    get: () => request<Monitoring>("/api/monitoring"),
+    checkIn: (body: CheckInBody) =>
+      request<CheckInBody & { on_date: string; created: boolean }>("/api/monitoring/check-in", {
+        method: "POST",
+        body,
+      }),
+    clear: (onDate?: string) =>
+      request<void>("/api/monitoring/check-in", {
+        method: "DELETE",
+        query: onDate ? { on_date: onDate } : undefined,
+      }),
   },
 
   chat: {
@@ -698,6 +881,15 @@ export const api = {
 
   clinician: {
     caseload: () => request<CaseloadRow[]>("/api/clinician/caseload", { scoped: false }),
+    /**
+     * One assigned patient's monitoring data.
+     *
+     * Unscoped: the patient is named in the path, and the server checks the
+     * caseload relationship. Riding on the acting-patient header instead would
+     * make the authorisation depend on client state.
+     */
+    monitoring: (patientId: number) =>
+      request<Monitoring>(`/api/clinician/patients/${patientId}/monitoring`, { scoped: false }),
     overview: (patientId: number) =>
       request<any>(`/api/clinician/patients/${patientId}/overview`, { scoped: false }),
     alerts: (unacknowledgedOnly = true) =>

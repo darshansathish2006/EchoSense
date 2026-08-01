@@ -154,6 +154,36 @@ ANTHROPIC_MODEL = os.environ.get("ECHOSENSE_ANTHROPIC_MODEL", "claude-sonnet-5")
 APP_NAME = "EchoSense AI"
 API_VERSION = "2.0.0"
 
+# --------------------------------------------------------------------------- #
+# Teleconsultation
+# --------------------------------------------------------------------------- #
+# **One standing room for every consultation.**
+#
+# Requiring a clinician to create and paste a Meet link per appointment was the
+# single most common reason a patient arrived at their consultation and found a
+# disabled button: the appointment was confirmed, the clinician had not got to
+# the link yet, and nothing in the booking flow forced them to. A standing room
+# removes that failure mode entirely — the link exists before the appointment
+# does.
+#
+# The trade-off is real and worth stating: one room means two consultations
+# running at the same minute would share it. That is prevented upstream by the
+# scheduler, which already refuses to double-book a clinician slot
+# (`uniq_clinician_slot_active`), so the only way to collide is two *different*
+# clinicians at the same minute. If this service grows past one clinical team,
+# this becomes a per-clinician standing room rather than a global one — the
+# resolution already goes through `_meeting_link_for`, so that is a one-function
+# change.
+#
+# Overridable by environment so a deployment can point at its own room without
+# a code change.
+CONSULTATION_MEET_LINK = os.environ.get(
+    "ECHOSENSE_MEET_LINK", "https://meet.google.com/kdz-zwyj-vqp"
+)
+
+# How long before the start the join button and the notice appear.
+CONSULTATION_JOIN_OPENS_MINUTES = int(os.environ.get("ECHOSENSE_JOIN_OPENS_MINUTES", "10"))
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

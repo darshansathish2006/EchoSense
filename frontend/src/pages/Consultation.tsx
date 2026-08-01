@@ -41,6 +41,7 @@ import {
   modalityLabel,
 } from "../components/Appointment";
 import DoctorPicker from "../components/DoctorPicker";
+import { MeetPanel, useConsultationPolling } from "../components/MeetPanel";
 import {
   IconAlert,
   IconArrowRight,
@@ -58,6 +59,11 @@ export default function Consultation() {
   const { t } = useTranslation();
   const toast = useSession((s) => s.toast);
   const data = useAsync(() => api.consultation.get(), []);
+
+  // The phase flips from "upcoming" to "imminent" to "live" with no user
+  // action, so the screen refreshes itself as the appointment approaches.
+  const nextAppointment = data.data?.upcoming?.[0] ?? null;
+  useConsultationPolling(nextAppointment, data.reload);
   const [cancelling, setCancelling] = useState(false);
 
   async function cancel(appointmentId: number) {
@@ -86,7 +92,7 @@ export default function Consultation() {
       {/* -- page head ------------------------------------------------------ */}
       <header className="pagehead">
         <div className="pagehead__title">
-          <span className="label label--signal">{t("consultation.label")}</span>
+          <span className="label label--signal" data-tour="consultation">{t("consultation.label")}</span>
           <h1 style={{ fontSize: "clamp(1.9rem, 4.5vw, 2.9rem)" }}>{t("consultation.title")}</h1>
           <p className="meta">
             {clinician.assigned
@@ -100,8 +106,20 @@ export default function Consultation() {
         </Link>
       </header>
 
+      {/* -- choose a doctor, if they have not ------------------------------- */}
+      {/* Shown *instead of* the clinician card rather than beside it. A patient
+          with no clinician used to see a "Your clinician — Not assigned" panel,
+          which is a card about the absence of a thing; the useful screen at
+          that moment is the directory and a way to pick from it. */}
+      {!clinician.assigned && (
+        <Panel tone="signal" title={t("consultation.chooseTitle")} bracketed>
+          <p style={{ fontSize: "var(--fs-small)", maxWidth: "60em" }}>{t("consultation.chooseBody")}</p>
+        </Panel>
+      )}
+
       {/* -- clinician + next appointment ----------------------------------- */}
       <div className="grid grid-2">
+        {clinician.assigned && (
         <Panel tight>
           <div className="row row--tight row--top row--nowrap">
             <span className="iconbadge iconbadge--lg iconbadge--solid">
@@ -110,12 +128,10 @@ export default function Consultation() {
             <div className="stack stack-1" style={{ minWidth: 0, flex: 1 }}>
               <span className="label">{t("consultation.yourClinician")}</span>
               <strong style={{ fontSize: "var(--fs-body)", lineHeight: 1.2 }}>
-                {clinician.name ?? t("consultation.notAssigned")}
+                {clinician.name}
               </strong>
               <span className="meta">
-                {clinician.assigned
-                  ? clinician.specialization ?? t("consultation.defaultSpecialisation")
-                  : t("consultation.assignOnBooking")}
+                {clinician.specialization ?? t("consultation.defaultSpecialisation")}
               </span>
               {clinician.qualifications && <span className="meta dim">{clinician.qualifications}</span>}
             </div>
@@ -176,23 +192,34 @@ export default function Consultation() {
             </>
           )}
         </Panel>
+        )}
 
         {next ? (
-          <AppointmentCard
-            appointment={next}
-            clinicianName={clinician.name}
-            specialization={clinician.specialization}
-            action={
-              <button
-                type="button"
-                className="btn btn--sm btn--ghost"
-                onClick={() => void cancel(next.id)}
-                disabled={cancelling}
-              >
-                {cancelling ? t("consultation.cancelling") : t("common.cancel")}
-              </button>
-            }
-          />
+          <div className="stack stack-3">
+            <AppointmentCard
+              appointment={next}
+              clinicianName={clinician.name}
+              specialization={clinician.specialization}
+              action={
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => void cancel(next.id)}
+                  disabled={cancelling}
+                >
+                  {cancelling ? t("consultation.cancelling") : t("common.cancel")}
+                </button>
+              }
+            />
+            {/* The video surface sits under the card rather than inside it: the
+                card is about the booking and never changes, this changes four
+                times over the ten minutes around the start. */}
+            <MeetPanel
+              appointment={next}
+              clinicianName={clinician.name}
+              specialization={clinician.specialization}
+            />
+          </div>
         ) : (
           <Panel tight tone="sunken">
             <div className="row row--between row--nowrap" style={{ marginBottom: "var(--s3)" }}>
@@ -202,6 +229,13 @@ export default function Consultation() {
           </Panel>
         )}
       </div>
+
+      {/* -- the consultation that just happened ----------------------------- */}
+      {/* Only the most recent, and only for a week. A completion notice that
+          never goes away stops being a notice. */}
+      {!next && history[0] && history[0].is_online && (
+        <MeetPanel appointment={history[0]} clinicianName={history[0].clinician_name} />
+      )}
 
       {/* -- quick summary of where treatment stands ------------------------- */}
       <Panel title={t("consultation.summary.title")} bracketed>
@@ -380,6 +414,10 @@ export default function Consultation() {
                   void data.reload();
                 }}
                 onError={(message) => toast(message, "crit")}
+                onAssigned={(name) => {
+                  toast(t("consultation.confirmed", { name }), "ok");
+                  void data.reload();
+                }}
               />
             )}
           </Panel>

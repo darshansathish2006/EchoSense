@@ -769,22 +769,19 @@ function AppointmentsPanel({
                       }}
                     >
                       <IconWave size={14} />
-                      {t(
-                        appointment.has_meeting_link
-                          ? "clinician.appointments.editLink"
-                          : "clinician.appointments.addLink"
-                      )}
+                      {t("clinician.appointments.customLink")}
                     </button>
                   )}
                 </div>
               </div>
 
-              {appointment.is_online && !appointment.has_meeting_link && editing !== appointment.id && (
-                <p className="meta" style={{ marginTop: "var(--s2)" }}>
-                  <IconAlert size={13} style={{ color: "var(--warn-ink)", verticalAlign: "-2px" }} /> No
-                  meeting link yet — the patient sees a placeholder until you add one.
-                </p>
-              )}
+              {/* The "no meeting link yet" warning was removed. Every
+                  consultation now resolves to a standing room server-side
+                  (`settings.CONSULTATION_MEET_LINK`), so there is no state in
+                  which a clinician has to add one before a patient can join —
+                  and warning about a problem that can no longer occur trains
+                  people to ignore the warnings that can. Setting a per-
+                  appointment link is still offered below, as an override. */}
 
               {appointment.has_meeting_link && editing !== appointment.id && (
                 <a
@@ -808,7 +805,7 @@ function AppointmentsPanel({
                 >
                   <Field
                     label={t("clinician.appointments.meetingLink")}
-                    hint={t("clinician.appointments.meetingLinkHint")}
+                    hint={t("clinician.appointments.standingRoom")}
                   >
                     <input
                       className="input"

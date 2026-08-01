@@ -10,11 +10,13 @@
  * the app, not in the repository.
  */
 
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useSession } from "../state/session";
 import { Chip, Disclosure, Panel } from "../components/ui";
+import { OnboardingVideo } from "../components/OnboardingVideo";
+import { resetWalkthrough } from "../components/Walkthrough";
 import {
   IconAlert,
   IconCalendar,
@@ -184,7 +186,7 @@ const SECTIONS: Section[] = [
     id: "therapy",
     icon: IconWave,
     title: "Sound therapy",
-    route: "/therapy",
+    route: "/rehabilitation",
     audience: "both",
     intro:
       "Your plan is a set of sound blocks with a daily minutes target. Every sound is generated live in your browser — there are no audio files.",
@@ -654,7 +656,34 @@ const SECTIONS: Section[] = [
 
 export default function Guide() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [audience, setAudience] = useState<Audience>("patient");
+  const session = useSession((s) => s.session);
+  const videoRef = useRef<HTMLDivElement>(null);
+  /**
+   * Remount the player to restart it.
+   *
+   * "Watch again" has to work when the video has already ended, and a `<video>`
+   * that has ended stays ended — the alternative is reaching into the element
+   * imperatively from outside the component, which is exactly the coupling the
+   * shared component exists to avoid. Changing the key is one line and cannot
+   * get out of step with the player's own state.
+   */
+  const [watchNonce, setWatchNonce] = useState(0);
+
+  /**
+   * Replay the whole onboarding sequence: video, then the guided tour.
+   *
+   * Clears the completion flag and reloads, which is the only way to re-enter
+   * a sequence the shell decides about at session level. Opening the tour
+   * locally would show it without the video and would leave the flag set, so
+   * the next login would skip it again — which is not what the button says.
+   */
+  function replayOnboarding() {
+    if (session) resetWalkthrough(session.user_id);
+    navigate("/");
+    window.location.reload();
+  }
 
   /** Section title and intro, translated, falling back to the English source. */
   const sectionTitle = (section: Section) =>
@@ -707,6 +736,49 @@ export default function Guide() {
           </button>
         </div>
       </header>
+
+      {/* -- introduction video --------------------------------------------- */}
+      {/* Above the contents grid so it is the first thing on the page for
+          somebody who has come here because they do not know where to start —
+          which is most of the traffic this screen gets. Patients only: the six
+          steps it walks through are the patient navigation. */}
+      {!isClinician && (
+        <Panel bracketed className="guidevideo">
+          <div ref={videoRef} className="stack stack-4">
+            <div className="stack stack-1">
+              <span className="label label--signal">{t("video.gettingStarted")}</span>
+              <h2 style={{ fontSize: "var(--fs-h2)" }}>{t("video.welcomeTitle")}</h2>
+              <p className="lead" style={{ fontSize: "var(--fs-body)" }}>{t("video.welcomeLead")}</p>
+            </div>
+
+            {/* Native controls here, unlike the onboarding modal: this is a
+                reference screen, so scrubbing back to the bit about the hearing
+                test and going fullscreen matter more than the control bar
+                matching the product's type. */}
+            <OnboardingVideo key={watchNonce} nativeControls />
+
+            <div className="row row--tight">
+              <button type="button" className="btn btn--primary btn--sm" onClick={replayOnboarding}>
+                <IconSpark size={15} />
+                {t("video.startTour")}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => {
+                  setWatchNonce((n) => n + 1);
+                  videoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              >
+                {t("video.watchAgain")}
+              </button>
+              <Link className="btn btn--sm btn--ghost" to="/">
+                {t("video.goToDashboard")}
+              </Link>
+            </div>
+          </div>
+        </Panel>
+      )}
 
       <div className="grid grid-sidebar" style={{ ["--aside" as string]: "230px" }}>
         {/* -- content ------------------------------------------------------- */}

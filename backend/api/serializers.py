@@ -154,6 +154,20 @@ class AssessmentSubmitSerializer(serializers.Serializer):
     ldl_left = serializers.FloatField(required=False, allow_null=True, min_value=40, max_value=130)
     ldl_right = serializers.FloatField(required=False, allow_null=True, min_value=40, max_value=130)
 
+    # {"250": 28.0, ...} — the per-frequency minimum masking level. Bounds are
+    # checked in the view against the same range the audiometer can deliver;
+    # a DictField here keeps the frequency set open, which is the point of
+    # storing it as a map rather than as columns.
+    masking_thresholds = serializers.DictField(
+        child=serializers.FloatField(min_value=-20, max_value=130), required=False
+    )
+    masking_unmasked_hz = serializers.ListField(
+        child=serializers.FloatField(min_value=20, max_value=20000), required=False
+    )
+    # `reference_level_db` / `_hz` are deliberately absent. They are derived
+    # server-side from the thresholds above — see `assessment_save` — so that a
+    # client cannot submit a summary that disagrees with the data it summarises.
+
     thi_items = serializers.DictField(required=False)
     vas = serializers.DictField(required=False)
     psqi_items = serializers.DictField(required=False)
