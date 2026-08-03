@@ -220,7 +220,7 @@
       "lead": "Let's find out what your tinnitus actually is. Three steps, about 10 minutes.",
       "startTitle": "Start your assessment",
       "startSub": "You will need headphones and a quiet room",
-      "hearingTitle": "Hearing check",
+      "hearingTitle": "Hearing measurement",
       "hearingSub": "Measured properly, not guessed",
       "planTitle": "A therapy plan",
       "planSub": "Built from your own numbers",
@@ -341,7 +341,7 @@
     "workingOutResults": "Working out your results",
     "steps": {
       "intake": "About you",
-      "hearing": "Hearing check",
+      "hearing": "Hearing measurement",
       "questionnaires": "How it affects you",
       "results": "Your results",
       "questionnaire": "About your tinnitus",
@@ -379,7 +379,7 @@
       "medicationPlaceholder": "e.g. Amitriptyline 10 mg at night, Vitamin D",
       "consent": "Allow my anonymised data to be used for research",
       "consentHelp": "Optional, and it changes nothing about your care. Only de-identified values ever leave the platform.",
-      "continue": "Continue to the hearing check"
+      "continue": "Continue to the hearing measurement"
     },
     "character": {
       "Ringing": "Ringing",
@@ -417,7 +417,8 @@
       "savedTitle": "You have done this before",
       "savedBody": "We saved your headphone setup from last time{{model}}. If you are using the same headphones at the same volume, you can skip straight to the test.",
       "useSaved": "Use my saved setup",
-      "stepMeasure": "3 · Tinnitus measurement"
+      "stepMeasure": "3 · Tinnitus measurement",
+      "stepReference": "4 · Your reference level"
     },
     "optional": {
       "title": "One optional extra — 5 minutes",
@@ -478,7 +479,8 @@
       "matchFailed": "Could not save the tinnitus profile.",
       "redFlags": "Safety findings detected — your clinician has been alerted.",
       "complete": "All done. Your therapy plan is ready.",
-      "finaliseFailed": "Could not finish the assessment."
+      "finaliseFailed": "Could not finish the assessment.",
+      "referenceFailed": "Could not save your reference level."
     }
   },
   "questionnaires": {
@@ -1046,20 +1048,16 @@
       "unknown": "Not sure",
       "unknownHelp": "Nominal corrections will be used and results flagged as approximate."
     },
-    "step2": "2 · Set the reference level",
-    "levelLead": "Start the tone, then set your <0>device volume</0> to a comfortable listening level. Now use the slider below to bring the tone to the loudness of <1>someone talking to you across a table</1> — clearly audible, not loud.",
-    "stopTone": "Stop tone",
-    "playTone": "Play 1 kHz tone",
+    "step2": "2 · Set a comfortable listening level",
+    "levelLead": "Start the sound, then use your <0>device volume</0> to bring it to the loudness of <1>someone talking to you across a table</1> — clearly audible, not loud. There is no slider here: your device volume is the only control that matters, and this sound is what you set it against.",
+    "stopTone": "Stop the sound",
+    "playTone": "Play the setup sound",
     "playing": "playing",
-    "referenceLevel": "Reference level",
-    "quieter": "quieter",
-    "louder": "louder",
-    "levelledConfirm": "The tone is now at conversational loudness — comfortable, clearly audible.",
+    "levelledConfirm": "The sound is now at conversational loudness — comfortable, clearly audible.",
     "doNotChange": "Do not change your device volume again after this point. Everything measured afterwards is referenced to this setting, so changing it invalidates the whole test.",
     "anchor": "Anchor",
-    "anchorNote": "assumed conversational level",
     "maxReachable": "Max reachable",
-    "maxReachableNote": "at 1 kHz, before clipping",
+    "maxReachableNote": "before clipping",
     "sampleRate": "Sample rate",
     "step3": "3 · Check left and right",
     "channelLead": "Swapped channels would put every left-ear threshold on the right ear. Play each side and confirm you heard it where you expect.",
@@ -1084,8 +1082,12 @@
       "poor": "poor",
       "uncalibrated": "uncalibrated"
     },
-    "finish": "Calibration complete — continue",
-    "finishBlocked": "Complete all four steps to continue"
+    "finish": "Setup complete — continue",
+    "finishBlocked": "Complete the steps above to continue",
+    "anchorNote": "assumed conversational level",
+    "workingLevel": "Working level",
+    "workingLevelNote": "estimated, for the headphones you chose",
+    "personalisedLater": "This is a working level, good enough to measure against. At the end of the hearing measurement we set your real reference level — using your own tinnitus pitch and the measurements you are about to give, rather than a standard tone."
   },
   "audiometry": {
     "leftEar": "left ear",
@@ -2048,5 +2050,47 @@
     "clinicianTitle": "Daily monitoring",
     "clinicianEmpty": "This patient has not recorded any daily check-ins yet.",
     "openMonitoring": "View daily monitoring"
+  },
+  "reference": {
+    "title": "Your personalised reference level",
+    "lead": "This is the last part of the hearing measurement. Rather than playing you a standard tone, we have worked out a reference tone from the measurements you have just given — your tinnitus pitch, how loud it is, and the level at which sound covers it.",
+    "deriving": "Working out your reference tone",
+    "tone": "Reference tone",
+    "level": "Reference level",
+    "alsoHz": "{{hz}} Hz",
+    "aboveThreshold": "{{db}} dB above your own threshold here",
+    "explain": "Your reference tone is {{hz}} at {{db}} dB HL. Both numbers are yours: the pitch is the one you matched to your own tinnitus, and the level comes from your masking results and your hearing thresholds at that pitch. Somebody else doing this assessment would get a different tone and a different level — that is the point. A standard 1 kHz tone would sit well below where your tinnitus actually is, and everything measured against it would be less accurate for you.",
+    "play": "Play my reference tone",
+    "stop": "Stop the tone",
+    "trim": "Adjust if you need to",
+    "trimSlider": "Reference level adjustment",
+    "trimHelp": "If the tone sounds noticeably too quiet or too loud, nudge it until it sits where you would expect. Most people do not need to move it at all — leaving it alone is a perfectly good answer.",
+    "confirm": "Confirm my reference level",
+    "flooredNote": "This level has been raised slightly so the tone sits above your own hearing threshold at this pitch. A reference tone you cannot hear is not a reference.",
+    "cappedNote": "Your measurements point to a level above {{db}} dB HL, which is louder than is safe to listen to. It has been capped, and your therapy plan will use habituation rather than trying to cover the sound.",
+    "builtFrom": "Built from your measurements",
+    "builtFromLead": "Nothing here was asked twice. Every value below was taken from the assessment you have already completed.",
+    "basis": {
+      "pitch": "Your matched pitch",
+      "loudness": "Your matched loudness",
+      "masking": "Your masking profile",
+      "maskingValue": "{{count}} frequencies · lowest {{db}} dB HL at {{hz}}",
+      "hearing": "Your hearing threshold there"
+    },
+    "frequencyBasis": {
+      "pitch_match": "The tone is set to the pitch you matched to your own tinnitus.",
+      "masking_minimum": "Pitch matching was not completed, so the tone is set to the frequency where your tinnitus was covered most easily.",
+      "audiometric_notch": "Pitch and masking were not completed, so the tone is set to the centre of the dip in your hearing test — which is where tinnitus most often sits.",
+      "unavailable": ""
+    },
+    "levelBasis": {
+      "masking_at_reference": "from your masking threshold at this pitch",
+      "masking_minimum": "from the lowest point on your masking curve",
+      "loudness_match": "from your loudness match",
+      "hearing_profile": "from your hearing thresholds",
+      "unavailable": ""
+    },
+    "unavailable": "We do not have enough measurements to personalise your reference level yet — that needs a pitch match or a masking profile. You can carry on and complete the rest of the assessment; your therapy plan will use broadband sound instead.",
+    "skip": "Continue without it"
   }
 }

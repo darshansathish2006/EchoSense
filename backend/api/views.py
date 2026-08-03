@@ -572,6 +572,24 @@ def assessment_detail(request, assessment_id: int):
     return Response(AssessmentSerializer(assessment).data)
 
 
+def masking_analysis(assessment: Assessment) -> dict[str, Any]:
+    """The masking curve, the reference level, and the personalised reference.
+
+    One call site for all three so the assessment result, the clinical report and
+    the reference-level module cannot disagree about what the patient's own
+    reference tone is. Everything it needs is already on the record — nothing
+    here asks the patient to repeat a measurement they have already given.
+    """
+    return masking.analyse(
+        assessment.masking_thresholds,
+        assessment.masking_unmasked_hz,
+        pitch_match_hz=assessment.pitch_match_hz,
+        loudness_match_db_hl=assessment.loudness_match_db_hl,
+        audiogram=assessment.audiogram,
+        audiometric_notch_hz=assessment.audiometric_notch_hz,
+    )
+
+
 def run_analysis(patient: Patient, assessment: Assessment, **kwargs) -> dict[str, Any]:
     ctx = patient_context(patient)
     return svc.analyse(
@@ -604,9 +622,7 @@ def finalise_assessment(patient: Patient, assessment: Assessment) -> dict[str, A
         # The masking curve and reference level travel with the analysis so the
         # report, the assessment result and the therapy engine all read one
         # derivation rather than three clients recomputing a minimum.
-        "masking": masking.analyse(
-            assessment.masking_thresholds, assessment.masking_unmasked_hz
-        ),
+        "masking": masking_analysis(assessment),
     }
     assessment.icd11_codes = result["icd11"]
     assessment.status = AssessmentStatus.COMPLETE
@@ -693,6 +709,48 @@ def assessment_finalise(request, assessment_id: int):
     )
     assessment.refresh_from_db()
     return Response({"assessment": AssessmentSerializer(assessment).data, "analysis": result})
+
+
+@api_view(["GET"])
+def assessment_reference_level(request, assessment_id: int):
+    """The patient's personalised reference tone and level.
+
+    Derived, never submitted — same rule as the reference level itself. The
+    client asks for this *after* saving the pitch, loudness and masking modules,
+    so the answer is computed from the stored record rather than from whatever
+    the browser happens to be holding, and a patient is never asked to repeat a
+    measurement to produce it.
+
+    Recomputed per request rather than cached: it is a pure function of columns
+    that can still change while the assessment is open.
+    """
+    patient = resolve_patient(request)
+    assessment = _load_assessment(patient, assessment_id)
+    if assessment is None:
+        return Response({"detail": "Assessment not found for this patient."}, status=status.HTTP_404_NOT_FOUND)
+
+    summary = masking_analysis(assessment)
+    return Response(
+        {
+            "assessment_id": assessment.id,
+            **summary["personalised"],
+            # The curve and its minimum ride along so the module can show what
+            # the personalised level was derived from without a second call.
+            "masking": {
+                "curve": summary["curve"],
+                "reference_level_db": summary["reference_level_db"],
+                "reference_level_hz": summary["reference_level_hz"],
+                "selectivity": summary["selectivity"],
+                "spread_db": summary["spread_db"],
+                "interpretation": summary["interpretation"],
+                "tested_count": summary["tested_count"],
+                "unmaskable_count": summary["unmaskable_count"],
+                "maskable": summary["maskable"],
+                "safe": summary["safe"],
+                "max_safe_db": summary.get("max_safe_db", masking.MAX_SAFE_MASKING_DB),
+            },
+        }
+    )
 
 
 @api_view(["GET"])
@@ -2126,7 +2184,7 @@ def _ear_model_inputs(assessments: Sequence[Assessment]) -> dict[str, Any] | Non
 
     Takes the whole series, newest last, and picks the most recent assessment
     that actually *has* an audiogram — not simply the most recent one. A patient
-    who abandons the hearing check on a later visit still has thresholds on file,
+    who abandons the hearing measurement on a later visit still has thresholds on file,
     and reading only the newest record showed "no audiogram" for people with
     three of them.
 
@@ -2163,7 +2221,7 @@ def _ear_model_inputs(assessments: Sequence[Assessment]) -> dict[str, Any] | Non
         "pitch_match_hz": pitch,
         "hearing_grade": assessment.hearing_grade,
         "assessment_id": assessment.id,
-        # Surfaced so the UI can say "from your March hearing check" rather than
+        # Surfaced so the UI can say "from your March hearing measurement" rather than
         # implying the cochlea reflects the assessment currently on screen.
         "measured_at": assessment.created_at.date().isoformat(),
     }

@@ -137,12 +137,12 @@ const SECTIONS: Section[] = [
         },
       },
       {
-        label: "Step 2a — Calibration",
+        label: "Step 2a — Device setup",
         entry: {
-          what: "You set your volume so a reference tone sits at a defined loudness, and confirm left and right are the right way round.",
-          how: "A browser has no idea how loud your headphones actually are. Levelling one known tone gives everything after it a reference point. If you have done this before on the same headphones, you can reuse it with one tap.",
+          what: "You say what you are listening through, set your device volume so a setup sound is at a comfortable talking level, and confirm left and right are the right way round.",
+          how: "A browser has no idea how loud your headphones actually are. Getting one sound to a known loudness gives everything after it a starting point. There is no slider to fiddle with — your device volume is the only control that matters. If you have done this before on the same headphones, you can reuse it with one tap.",
           clinical:
-            "1 kHz reference levelled to a conversational anchor (~65 dB SPL), then digital attenuation converted to estimated dB HL using the ISO 389 RETSPL table for the declared transducer class. Ambient noise optionally sampled from the microphone. The device profile is stored on the assessment for provenance.",
+            "Speech-band noise presented at a fixed digital level and levelled to a conversational anchor (~65 dB SPL) by device volume, then converted to estimated dB HL using the ISO 389 RETSPL table for the declared transducer class. Ambient noise optionally sampled from the microphone. This establishes a *working* anchor only; the definitive anchor is set in step 2d at the patient's own tinnitus frequency. Broadband noise rather than a tone because it is far more reliably localised, which is what the left/right check depends on. The device profile is stored on the assessment for provenance.",
           limit:
             "This produces a screening estimate, not calibrated clinical audiometry. It is reliable for tracking one patient on one set of headphones over time. It is not a sound-booth substitute, and every threshold in the app is labelled accordingly.",
         },
@@ -154,6 +154,26 @@ const SECTIONS: Section[] = [
           how: "The level moves down when you respond and up when you do not, closing in on the quietest tone you can reliably detect. Some 'tones' are silent on purpose — if you respond to those, the whole test gets flagged.",
           clinical:
             "Modified Hughson-Westlake: 10 dB down on a response, 5 dB up on none, threshold taken as the lowest level with 2 of 3 ascending responses. Randomised inter-stimulus intervals prevent anticipation. Silent catch trials every 7th presentation detect false positives. 1 kHz is tested first and repeated last; the two must agree within 10 dB. Octave frequencies are standard; 3 kHz and 6 kHz are added only when adjacent octaves differ by ≥20 dB, per the BSA recommended procedure — typically 12 threshold searches rather than 16.",
+        },
+      },
+      {
+        label: "Step 2c — Tinnitus measurement",
+        entry: {
+          what: "Three short modules: match the pitch of your tinnitus, match how loud it is, then find the level at which a sound covers it at each of eight frequencies.",
+          how: "Each one narrows the next. The pitch tells us roughly where the percept sits; the loudness gives the masking search somewhere sensible to start; the masking profile is the one your therapy sound is actually built from.",
+          clinical:
+            "Pitch matched on a log-frequency slider stepped in 25-cent increments (a linear hertz step is a large musical interval at 250 Hz and inaudible at 8 kHz). Loudness matched in dB HL at the matched pitch, ceilinged at the level the hardware can deliver without clipping. Minimum masking level then measured with half-octave band noise across the standard audiometric series, seeded at each frequency from the previous answer because neighbouring masking thresholds are strongly correlated. Frequencies the patient cannot mask at any deliverable level are recorded as unmaskable rather than as a large number.",
+        },
+      },
+      {
+        label: "Step 2d — Your personalised reference level",
+        entry: {
+          what: "The last part of the hearing measurement. You are shown a reference tone and a reference level worked out from what you have just done, you hear it, and you confirm it.",
+          how: "This used to be the first thing you did, and it used to be a 1 kHz tone — the same tone for everybody. It is now built from your own results: the pitch you matched, how loud you said it was, and the level at which sound covered it. So you hear a tone that is close to your own tinnitus rather than a generic one, and you are never asked to repeat a measurement to produce it.",
+          clinical:
+            "Derived server-side by `services/masking.personalised_reference`, never submitted by the client. Frequency: the pitch match, falling back to the masking-curve minimum, then the audiometric notch centre. Level: the masking threshold at that frequency, log-interpolated from the curve, falling back to the curve minimum, then the loudness match plus the usual masking increment, then a sensation level above the patient's own threshold. Floored at the better-ear threshold + 3 dB so the tone is audible, and capped at 85 dB HL. Confirming it re-solves the engine's dBFS↔dB HL anchor at the tinnitus frequency rather than at 1 kHz, which removes two to three octaves of RETSPL interpolation from the path between the anchor and where the measurement actually happens.",
+          limit:
+            "It is only as good as the modules underneath it. Where neither a pitch match nor a masking profile exists there is nothing to personalise from, and the module says so and steps aside rather than falling back to a generic tone.",
         },
       },
       {
@@ -210,10 +230,10 @@ const SECTIONS: Section[] = [
       {
         label: "Why the volume may start low",
         entry: {
-          what: "Your prescribed level is measured against your own hearing threshold. That only works if the app knows how loud your headphones are, which is what the calibration step in the assessment establishes.",
+          what: "Your prescribed level is measured against your own hearing threshold. That only works if the app knows how loud your headphones are, which is what the device setup and the personalised reference level in the hearing measurement establish between them.",
           how: "Without a stored calibration for the device you are on, therapy starts at a deliberately quiet fixed level and tells you so, rather than guessing at a level that could be too loud. Use the fader to find the point where your tinnitus and the sound just blend.",
           clinical:
-            "The engine's calibration is restored from the patient's saved device profile at session start, so dB SL targets are reachable on any screen rather than only inside the assessment flow. Where no calibration exists the player falls back to −36 dBFS and labels the level as uncalibrated.",
+            "The engine's calibration is restored from the patient's saved device profile at session start, so dB SL targets are reachable on any screen rather than only inside the assessment flow. Where no calibration exists the player falls back to a fixed low output and labels the level as uncalibrated.",
         },
       },
       {

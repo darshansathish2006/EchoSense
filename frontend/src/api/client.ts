@@ -309,6 +309,52 @@ export interface Assessment {
   icd11_codes: any[];
 }
 
+/**
+ * The personalised reference tone and level, as the server derives it.
+ *
+ * Every field carries the basis it came from — `frequency_basis` and
+ * `level_basis` say which of the patient's own measurements produced the number,
+ * so the screen can show its working rather than presenting a value that
+ * appeared from nowhere.
+ */
+export interface PersonalisedReferenceResponse {
+  assessment_id: number;
+  personalised: boolean;
+  reference_tone_hz: number | null;
+  reference_level_db_hl: number | null;
+  frequency_basis: string;
+  level_basis: string;
+  hearing_threshold_db_hl: number | null;
+  sensation_level_db: number | null;
+  masking_at_reference_db: number | null;
+  masking_nearest_hz: number | null;
+  floored_to_audibility: boolean;
+  capped_to_safe: boolean;
+  safe: boolean | null;
+  max_safe_db: number;
+  inputs: {
+    pitch_match_hz: number | null;
+    loudness_match_db_hl: number | null;
+    masking_tested_count: number;
+    masking_minimum_db: number | null;
+    masking_minimum_hz: number | null;
+    hearing_profile: boolean;
+  };
+  masking: {
+    curve: { hz: number; threshold_db: number | null; masked: boolean | null; tested: boolean }[];
+    reference_level_db: number | null;
+    reference_level_hz: number | null;
+    selectivity: string;
+    spread_db: number | null;
+    interpretation: string;
+    tested_count: number;
+    unmaskable_count: number;
+    maskable: boolean;
+    safe: boolean | null;
+    max_safe_db: number;
+  };
+}
+
 export interface ShapDriver {
   key: string;
   label: string;
@@ -772,6 +818,17 @@ export const api = {
       }),
     analysis: (id: number) =>
       request<{ assessment: Assessment; analysis: Analysis }>(`/api/assessments/${id}/analysis`),
+    /**
+     * The patient's personalised reference tone and level.
+     *
+     * Derived server-side from the pitch match, loudness match, masking profile
+     * and audiogram already on the record — so it is asked for *after* those
+     * modules are saved, and the patient is never asked to repeat one to produce
+     * it. Read-only: like the reference level itself, the client may not submit
+     * a value the server would then have to trust.
+     */
+    referenceLevel: (id: number) =>
+      request<PersonalisedReferenceResponse>(`/api/assessments/${id}/reference-level`),
   },
 
   therapy: {

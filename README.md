@@ -85,7 +85,7 @@ patients finish — an abandoned assessment has no clinical value at all.
 | | Step | Time | Notes |
 | --- | --- | --- | --- |
 | 1 | About you | 2 min | History, character, laterality — asked once, not twice |
-| 2 | Hearing check | 5 min | Calibration + adaptive audiometry; calibration **skipped entirely** for returning patients on the same headphones |
+| 2 | Hearing measurement | 6 min | Device setup + adaptive audiometry + pitch/loudness/masking, closing with a **personalised reference level** derived from the patient's own results; device setup **skipped entirely** for returning patients on the same headphones |
 | 3 | How it affects you | 2 min | 18-item stepped questionnaire core; long forms **offered, not imposed** |
 | — | Tinnitus matching | +5 min | **Optional**, offered with the trade-off stated |
 

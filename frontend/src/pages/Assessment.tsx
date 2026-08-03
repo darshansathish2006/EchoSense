@@ -7,10 +7,18 @@
  *
  *  1. **About you** — history, and the only place character and laterality are
  *     asked (they used to be asked twice).
- *  2. **Hearing check** — calibration and audiometry as one continuous step,
- *     with calibration skipped entirely for returning patients on the same
- *     headphones.
+ *  2. **Hearing measurement** — device setup, audiometry, the three tinnitus
+ *     measurement modules, and finally the personalised reference level, as one
+ *     continuous step. Device setup is skipped entirely for returning patients
+ *     on the same headphones.
  *  3. **How it affects you** — the stepped questionnaire battery.
+ *
+ * **Within the hearing measurement, the reference level comes last.** It used to
+ * come first, as equipment calibration against a fixed 1 kHz tone. It is now
+ * derived from the patient's own pitch match, loudness match, masking profile
+ * and audiogram — which means it cannot be produced until those exist. See
+ * `assessment/PersonalizedReference` for why a 1 kHz anchor was the wrong place
+ * to stand for this population in the first place.
  *
  * **Tinnitus pitch and loudness matching is offered afterwards as optional**,
  * because the AAO-HNSF clinical practice guideline states routine psychoacoustic
@@ -52,6 +60,7 @@ import HearingMeasurement, {
   MASKING_FREQUENCIES,
   type HearingMeasurementResult,
 } from "./assessment/HearingMeasurement";
+import PersonalizedReference, { type ReferenceLevelResult } from "./assessment/PersonalizedReference";
 import { ReferenceLevelPanel } from "../components/ReferenceLevel";
 
 /**
@@ -86,7 +95,15 @@ const COMORBIDITY_OPTIONS = [
   "Ear infection history", "Headache", "Visual disturbance",
 ];
 
-type HearingPhase = "calibration" | "audiometry" | "measurement";
+/**
+ * The four phases of the hearing measurement step, in the order they run.
+ *
+ * `reference` is last on purpose: it is derived from `measurement`, not a
+ * precondition of it.
+ */
+type HearingPhase = "calibration" | "audiometry" | "measurement" | "reference";
+
+const HEARING_PHASES: HearingPhase[] = ["calibration", "audiometry", "measurement", "reference"];
 
 export default function Assessment() {
   const { t } = useTranslation();
@@ -319,10 +336,56 @@ export default function Assessment() {
       );
       setMeasurement(result);
       setAssessment(saved);
-      markDone("hearing", 3);
+      // Saved *before* moving on, because the reference-level module asks the
+      // server to derive the patient's tone from exactly these three modules.
+      // Nothing is re-measured; the record it reads is the one just written.
+      setHearingPhase("reference");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       setFatal(error);
       toast(error instanceof ApiError ? error.message : t("assessment.toast.matchFailed"), "crit");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
+   * The personalised reference level closes the hearing measurement.
+   *
+   * Only the device profile is written: the reference tone and level themselves
+   * are derived server-side and deliberately not accepted from the client, the
+   * same rule the masking reference level has always followed. What is stored is
+   * the *anchoring* — which frequency and level the patient's own tone was set
+   * at — so the therapy engine can reproduce the calibration on any later screen.
+   */
+  async function submitReferenceLevel(result: ReferenceLevelResult) {
+    setSaving(true);
+    try {
+      await saveModule(
+        {
+          device_profile: {
+            ...(assessment?.device_profile ?? {}),
+            transducer: engine.calibration.transducer,
+            output_gain_db: engine.calibration.referenceDbfs,
+            reference_spl_db: engine.calibration.referenceSplDb,
+            ambient_noise_db: engine.calibration.ambientNoiseDb,
+            personalised_reference_hz: result.reference_tone_hz || null,
+            personalised_reference_db_hl: result.reference_tone_hz ? result.reference_level_db_hl : null,
+            personalised_reference_trim_db: result.reference_tone_hz ? result.trim_db : null,
+            personalised_reference_basis: {
+              frequency: result.frequency_basis,
+              level: result.level_basis,
+            },
+            calibrated_at: engine.calibration.calibratedAt,
+          },
+          save_calibration: true,
+        },
+        ["reference_level"]
+      );
+      markDone("hearing", 3);
+    } catch (error) {
+      setFatal(error);
+      toast(error instanceof ApiError ? error.message : t("assessment.toast.referenceFailed"), "crit");
     } finally {
       setSaving(false);
     }
@@ -605,16 +668,30 @@ export default function Assessment() {
       {/* =================================================== 2 · hearing === */}
       {step === 2 && (
         <div className="stack stack-5">
+          {/* Four phases, and the reference level is the last of them — the
+              chips are the only place a patient sees that ordering before they
+              reach it, so they name it rather than leaving it a surprise. */}
           <div className="row row--tight">
-            <Chip tone={hearingPhase === "calibration" ? "signal" : "ok"} dot>
-              {t("assessment.hearing.stepSetup")}
-            </Chip>
-            <Chip tone={hearingPhase === "audiometry" ? "signal" : hearingPhase === "measurement" ? "ok" : "ghost"} dot>
-              {t("assessment.hearing.stepTest")}
-            </Chip>
-            <Chip tone={hearingPhase === "measurement" ? "signal" : "ghost"} dot>
-              {t("assessment.hearing.stepMeasure")}
-            </Chip>
+            {(
+              [
+                ["calibration", "assessment.hearing.stepSetup"],
+                ["audiometry", "assessment.hearing.stepTest"],
+                ["measurement", "assessment.hearing.stepMeasure"],
+                ["reference", "assessment.hearing.stepReference"],
+              ] as const
+            ).map(([phase, key]) => {
+              const position = HEARING_PHASES.indexOf(phase);
+              const current = HEARING_PHASES.indexOf(hearingPhase);
+              return (
+                <Chip
+                  key={phase}
+                  tone={position === current ? "signal" : position < current ? "ok" : "ghost"}
+                  dot
+                >
+                  {t(key)}
+                </Chip>
+              );
+            })}
           </div>
 
           {hearingPhase === "calibration" ? (
@@ -644,12 +721,20 @@ export default function Assessment() {
             </>
           ) : hearingPhase === "audiometry" ? (
             <Audiometry onComplete={submitAudiometry} initialAudiogram={assessment?.audiogram} />
-          ) : (
+          ) : hearingPhase === "measurement" ? (
             /* Pitch, loudness and the masking profile — the three modules the
                therapy prescription is actually derived from. */
             <HearingMeasurement
               onComplete={submitHearingMeasurement}
               initial={measurement ?? undefined}
+            />
+          ) : (
+            /* Last, because it is derived from the three above rather than a
+               precondition of them. */
+            <PersonalizedReference
+              assessmentId={assessment?.id ?? null}
+              onComplete={submitReferenceLevel}
+              saving={saving}
             />
           )}
         </div>

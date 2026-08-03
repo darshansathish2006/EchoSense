@@ -36,6 +36,7 @@ urlpatterns = [
     path("api/assessments/<int:assessment_id>", views.assessment_detail),
     path("api/assessments/<int:assessment_id>/finalise", views.assessment_finalise),
     path("api/assessments/<int:assessment_id>/analysis", views.assessment_analysis),
+    path("api/assessments/<int:assessment_id>/reference-level", views.assessment_reference_level),
 
     # -- therapy ------------------------------------------------------------ #
     path("api/therapy/catalogue", views.therapy_catalogue_view),
