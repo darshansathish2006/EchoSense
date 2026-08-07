@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { api, ApiError } from "../api/client";
+import { api, API_BASE, ApiError } from "../api/client";
 import { useSession } from "../state/session";
 import { Brand, Field, Loading, Panel, ThemeToggle, useAsync } from "../components/ui";
 import { LanguageSelector } from "../components/LanguageSelector";
@@ -284,7 +284,19 @@ export default function Login() {
             {health.error ? (
               <Panel tone="crit" tight>
                 <p className="meta">
-                  <Trans i18nKey="auth.apiDown" components={[<code key="0" />, <code key="1" />]} />
+                  <Trans
+                    i18nKey="auth.apiDown"
+                    values={{ base: API_BASE }}
+                    components={[<code key="0" />]}
+                  />{" "}
+                  {/* "Start it with npm run dev" is the right next step on a
+                      developer's machine and nonsense to someone on the
+                      deployed site, where there is no local server to start. */}
+                  {import.meta.env.DEV ? (
+                    <Trans i18nKey="auth.apiDownDev" components={[<code key="0" />]} />
+                  ) : (
+                    <Trans i18nKey="auth.apiDownRetry" />
+                  )}
                 </p>
                 <p className="meta dim" style={{ marginTop: "var(--s2)" }}>
                   {health.error instanceof Error ? health.error.message : String(health.error)}

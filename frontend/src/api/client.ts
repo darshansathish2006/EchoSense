@@ -7,7 +7,22 @@
  * actually went wrong instead of "something went wrong".
  */
 
-const BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
+/**
+ * Where the API lives.
+ *
+ * In development the Vite dev server and Django run on different ports, so the
+ * base is Django's. In a production build the SPA is served by Django itself
+ * from the same origin, so the base is wherever the page was loaded from — that
+ * way the deployed URL is never baked into the bundle and the same build works
+ * on a preview instance, a custom domain, or localhost.
+ *
+ * `VITE_API_BASE` overrides both, for a deployment that hosts the frontend
+ * separately from the API. An empty value counts as unset: `??` alone would
+ * accept "" and every request would then be built from an invalid URL.
+ */
+const CONFIGURED_BASE = import.meta.env.VITE_API_BASE?.trim();
+const BASE =
+  CONFIGURED_BASE || (import.meta.env.DEV ? "http://127.0.0.1:8000" : window.location.origin);
 
 export class ApiError extends Error {
   constructor(

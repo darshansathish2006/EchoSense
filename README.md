@@ -383,6 +383,19 @@ so if the pipeline breaks, seeding fails rather than producing plausible-looking
 
 ---
 
+## Deployment
+
+One Render web service serves the API and the SPA from a single origin — no CORS to maintain and no
+API address baked into the bundle. Push, then **New → Blueprint** in the Render dashboard;
+[`render.yaml`](render.yaml) does the rest, and [`build.sh`](build.sh) builds the bundle, collects
+static files, migrates, and fits the ensemble.
+
+Reproduce a deployment locally with `bash ./build.sh`. Full notes — configuration, the
+SQLite-vs-Postgres trade-off, and the free-plan constraints — are in
+[`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+---
+
 ## Tech
 
 React 19 · TypeScript · Vite · Three.js · Zustand · Web Audio API ·

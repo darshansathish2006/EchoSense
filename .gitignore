@@ -19,6 +19,9 @@ backend/echosense.smoke.sqlite3
 backend/echosense.smoke.sqlite3-wal
 backend/echosense.smoke.sqlite3-shm
 
+# Collected static files (regenerate with: manage.py collectstatic)
+backend/staticfiles/
+
 # Node
 node_modules/
 frontend/dist/

@@ -160,7 +160,9 @@
       "password": "password: {{password}}",
       "missing": "No demo data found. Run <0>npm run seed</0> from the project root to create the demonstration cohort."
     },
-    "apiDown": "Cannot reach the API at <0>127.0.0.1:8000</0>. Start it with <1>npm run dev</1>."
+    "apiDown": "Cannot reach the API at <0>{{base}}</0>.",
+    "apiDownDev": "Start it with <0>npm run dev</0>.",
+    "apiDownRetry": "It may still be starting up — wait a moment and reload the page."
   },
   "tour": {
     "showTour": "Show the getting-started tour",
